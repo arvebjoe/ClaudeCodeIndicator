@@ -9,7 +9,7 @@
 //   - two half rings at the edge: left = Claude usage (orange), right = Codex
 //     usage (light blue). Each is a fuel gauge: the lit part is the budget
 //     left, filling from the bottom up; spent budget goes dim from the top.
-//   - a white arrow inside the Claude ring marks today's daily pace (see
+//   - a white arrow inside each ring marks today's daily pace (see
 //     drawPaceArrow): lit ring above it = under budget, below = over.
 //   - the centre "stage" holds the two avatars: Clawd (Claude Code's pixel
 //     crab) on the left, the Codex cloud with its >_ face on the right.
@@ -189,18 +189,21 @@ inline RGB ringPixel(int x, int y, float leftLeft, float rightLeft) {
   return mix(BG, c, cover);
 }
 
-// ------------------------------------------------------------ pace arrow --
-// Daily pace on the Claude ring, the same numbers the matrix shows as green
-// and orange LEDs. The tray app sends `allowed`: the monthly limit spread over
-// the month's work days, counted through today. Spending exactly on pace
-// would leave 1 - allowed/limit of the ring lit, and a white arrow inside the
-// left ring points at that spot. If the lit part reaches above the arrow, you
-// are under budget. If it ends below the arrow, you have spent too much.
-// Unused budget carries over: the arrow only moves down, one work day's share
-// at a time, and doesn't move on weekends and holidays.
+// ------------------------------------------------------------ pace arrows --
+// Daily pace on each ring. For Claude it's the same number the matrix shows as
+// green and orange LEDs: the tray app sends `allowed`, the monthly limit spread
+// over the month's work days, counted through today. For Codex it sends
+// `callowed`, the same thing in percent of the credit limit, over Codex's own
+// credit cycle (which needn't start on the 1st). Spending exactly on pace would
+// leave 1 - allowed/limit of the ring lit, and a white arrow inside the ring
+// points at that spot. If the lit part reaches above the arrow, you are under
+// budget. If it ends below the arrow, you have spent too much. Unused budget
+// carries over: the arrow only moves down, one work day's share at a time, and
+// doesn't move on weekends and holidays.
 //
-// The arrow lies over the ring layer and the top-left corner of the stage,
-// so both draw it. It stays clear of the labels and the status line.
+// Each arrow lies over the ring layer and a top corner of the stage (left for
+// Claude, right for Codex), so both draw it. They stay clear of the labels and
+// the status line.
 
 constexpr float ARROW_TIP  = RING_INNER - 1.0f;    // radius of the tip
 constexpr float ARROW_LEN  = 10.0f;                // tip to base, radially
@@ -211,6 +214,10 @@ constexpr RGB   ARROW      = WHITE;
 inline float paceLeft(float limit, float allowed) {
   return (limit > 0 && allowed >= 0) ? clamp01(1 - allowed / limit) : -1;
 }
+// The same for Codex, from percent used and percent allowed so far.
+inline float codexPaceLeft(float usedPct, float allowedPct) {
+  return (usedPct >= 0 && allowedPct >= 0) ? clamp01(1 - allowedPct / 100) : -1;
+}
 
 inline RGB from565(uint16_t c) {
   uint8_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
@@ -218,14 +225,15 @@ inline RGB from565(uint16_t c) {
               (uint8_t)((b << 3) | (b >> 2)) };
 }
 
-// Draws the arrow for `pace` (from paceLeft) into whatever part of the
-// canvas it overlaps, anti-aliased with 4x4 samples per pixel.
-inline void drawPaceArrow(Canvas& cv, float pace) {
+// Draws the arrow for `pace` (from paceLeft/codexPaceLeft) on the left
+// (Claude) or right (Codex) ring, into whatever part of the canvas it
+// overlaps, anti-aliased with 4x4 samples per pixel.
+inline void drawPaceArrow(Canvas& cv, float pace, bool right) {
   if (pace < 0) return;
   // Same angle convention as ringPixel: 0° at 6 o'clock, 180° at 12.
   const float span = 180.0f - 2 * RING_GAP_DEG;
   float th = (RING_GAP_DEG + pace * span) * (3.14159265f / 180.0f);
-  float ux = -sinf(th), uy = cosf(th);               // outward, left half
+  float ux = right ? sinf(th) : -sinf(th), uy = cosf(th);   // outward
   float tx = -uy, ty = ux;                           // along the ring
   const float c = SCREEN / 2.0f;
   float bx = c + ux * (ARROW_TIP - ARROW_LEN), by = c + uy * (ARROW_TIP - ARROW_LEN);
@@ -265,17 +273,18 @@ inline void drawPaceArrow(Canvas& cv, float pace) {
 
 // Redraws the whole screen's ring layer, in horizontal strips of `stripH`
 // rows using `strip` (SCREEN*stripH pixels). This also blanks everything
-// inside the rings, so redraw labels and the stage afterwards. `pace` is
-// paceLeft(), or -1 for no arrow.
+// inside the rings, so redraw labels and the stage afterwards. claudePace
+// and codexPace come from paceLeft/codexPaceLeft, -1 for no arrow.
 inline void drawRings(Sink& s, uint16_t* strip, int stripH, float claudeLeft, float codexLeft,
-                      float pace) {
+                      float claudePace, float codexPace) {
   for (int y0 = 0; y0 < SCREEN; y0 += stripH) {
     int h = (y0 + stripH > SCREEN) ? SCREEN - y0 : stripH;
     for (int y = 0; y < h; y++)
       for (int x = 0; x < SCREEN; x++)
         strip[y * SCREEN + x] = to565(ringPixel(x, y0 + y, claudeLeft, codexLeft));
     Canvas cv{0, y0, SCREEN, h, strip};
-    drawPaceArrow(cv, pace);
+    drawPaceArrow(cv, claudePace, false);
+    drawPaceArrow(cv, codexPace, true);
     s.blit(0, y0, strip, SCREEN, h);
   }
 }
@@ -477,13 +486,14 @@ inline void drawCodexSlot(Canvas& cv, Activity a, uint32_t t, RGB waitColor) {
 }
 
 // One full stage frame (both avatars) into `cv` (STAGE_W x STAGE_H). The
-// pace arrow can reach into the stage's top-left corner, so it's drawn here too.
+// pace arrows can reach into the stage's top corners, so they're drawn here too.
 inline void drawStage(Canvas& cv, Activity claude, Activity codex, uint32_t t, RGB waitColor,
-                      float pace) {
+                      float claudePace, float codexPace) {
   cv.fill(to565(BG));
   drawClaudeSlot(cv, claude, t, waitColor);
   drawCodexSlot(cv, codex, t, waitColor);
-  drawPaceArrow(cv, pace);
+  drawPaceArrow(cv, claudePace, false);
+  drawPaceArrow(cv, codexPace, true);
 }
 
 // ---------------------------------------------------------------- labels --

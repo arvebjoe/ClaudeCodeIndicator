@@ -8,13 +8,16 @@ display. You can buy it with or without touch; touch isn't used.
 - **Left half ring:** Claude usage budget left, in orange. **Right half ring:** Codex budget
   left, in light blue. Each ring drains from the top down as the budget is spent, and goes
   dim when there's no reading.
-- **Pace arrow:** a white arrow inside the Claude ring shows where the ring would end if
-  you were spending exactly on your daily pace. This is the same `allowed` value that
-  colours the matrix LEDs green and orange: the monthly limit spread over the month's work
-  days, counted through today. If the lit ring reaches **above** the arrow, you've spent
-  less than your budget so far. If it ends **below** the arrow, you've spent too much and
-  should slow down. Unused budget carries over, and the arrow only moves down on work
-  days. Without `allowed` (tracking off, or an older tray app) there's no arrow.
+- **Pace arrows:** a white arrow inside each ring shows where the ring would end if you
+  were spending exactly on your daily pace. For Claude this is the same `allowed` value
+  that colours the matrix LEDs green and orange: the monthly limit spread over the month's
+  work days, counted through today. For Codex it's `callowed`, the same idea in percent of
+  the Codex credit limit, over Codex's own credit cycle (the month before its `resetsAt`,
+  which needn't start on the 1st). If the lit ring reaches **above** the arrow, you've
+  spent less than your budget so far. If it ends **below** the arrow, you've spent too much
+  and should slow down. Unused budget carries over, and the arrows only move down on work
+  days. A ring without its value (tracking off, an older tray app, or a Codex plan with only
+  5h/weekly windows and no credit limit) has no arrow.
 - **Centre:** Clawd (Claude Code's pixel crab) and the Codex cloud with its `>_` prompt face.
   Each one is animated by its own state:
 
@@ -57,6 +60,7 @@ GET /state?value=<working|waiting|done>&rgb=<hex>
             [&allowed=<usd>]                budget through today (pace arrow)
           [&codex=<working|waiting|done>]   Codex state, from Codex hooks (below)
           [&cused=<0-100>]                  Codex usage, percent used
+            [&callowed=<0-100>]             Codex budget through today (pace arrow)
 ```
 
 `cused` uses the workspace credit limit when there is one. Otherwise it uses whichever of

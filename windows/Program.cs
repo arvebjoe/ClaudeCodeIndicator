@@ -553,7 +553,12 @@ internal sealed class TrayContext : ApplicationContext
         // Codex state and usage for the round display (the matrix ignores them).
         url += $"&codex={Describe(_codexState).label.ToLowerInvariant()}";
         if (_codexUsage?.GaugeUsedPercent is { } cused)
+        {
             url += string.Format(System.Globalization.CultureInfo.InvariantCulture, "&cused={0:0.0}", cused);
+            // Daily pace for the Codex ring's arrow, only for a monthly credit limit.
+            if (_codexUsage.AllowedPercent(DateOnly.FromDateTime(DateTime.Now)) is { } callowed)
+                url += string.Format(System.Globalization.CultureInfo.InvariantCulture, "&callowed={0:0.0}", callowed);
+        }
         try { using var resp = await _http.GetAsync(url); }
         catch { /* ESP offline or not present — ignore */ }
     }

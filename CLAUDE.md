@@ -96,7 +96,10 @@ Claude Code hooks  --HTTP POST-->  tray app (HttpListener on :8787)  --optional 
   ChatGPT sign-in in Codex (`~/.codex/auth.json`). Finds `codex.exe` on PATH, else the npm
   shim `codex.cmd` via `cmd.exe`. Shown in the "Codex:" menu row and tooltip, and sent to
   the ESP as `&cused=<percent used>` (`GaugeUsedPercent`: credit limit if any, else the
-  fuller of the 5h/weekly windows).
+  fuller of the 5h/weekly windows). With a credit limit it also sends
+  `&callowed=<percent>` (`AllowedPercent`), the daily pace over the Codex credit cycle:
+  the month before `individualLimit.resetsAt` (which is not the 1st), via
+  `WorkDays.PaceFraction`. The 5h/weekly windows get no pace.
 - **Codex state.** `/codex/working|waiting|done` on the same listener set `_codexState`,
   which is only forwarded to the ESP (`&codex=<state>`); the tray icon stays Claude-only.
   The app does not install Codex hooks — they're set up by hand (see
@@ -140,8 +143,9 @@ and Dec 31; the budget resets on the 1st). LEDs that cover `allowed` are green a
 are Claude orange. Leftover green carries over to the next day. When spending passes the pace,
 the fading LED is orange and it pulses. If `allowed` is missing, every LED is green.
 The round display shows the same pace as a white arrow inside the Claude ring, at
-`1 - allowed/limit` (`ui::drawPaceArrow` in `render.h`). Lit ring above the arrow means under
-budget, below means over. The arrow overlaps the stage's top-left corner, so both the ring
-layer and `drawStage` draw it.
+`1 - allowed/limit`, and the Codex pace (`callowed`) as a mirrored arrow inside the Codex
+ring (`ui::drawPaceArrow` in `render.h`). Lit ring above an arrow means under budget, below
+means over. The arrows overlap the stage's top corners, so both the ring layer and
+`drawStage` draw them.
 
 Initial state is Done/green. `PreToolUse` re-arms red after a permission prompt (yellow) is approved.

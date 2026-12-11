@@ -73,6 +73,23 @@ internal sealed record CodexUsageReading(
         }
     }
 
+    /// <summary>
+    /// Daily pace for the ESP's Codex gauge, in percent of the credit limit: the share of
+    /// the current credit cycle's work days up to and including today (see
+    /// <see cref="WorkDays"/>). The cycle is the month before <see cref="CreditsResetAt"/>,
+    /// which needn't be the 1st. Null when the gauge isn't a monthly credit limit (the
+    /// 5h/weekly windows have no daily pace) or the reset date is unknown.
+    /// </summary>
+    public double? AllowedPercent(DateOnly today)
+    {
+        if (CreditsUsed is null || CreditsLimit is not > 0 || CreditsResetAt is not { } reset) return null;
+        // The reset instant (e.g. 00:00 UTC) falls on the new cycle's first local day.
+        var end = DateOnly.FromDateTime(reset.ToLocalTime());
+        // A stale reading from the last cycle: move on to the cycle that holds today.
+        while (end <= today) end = end.AddMonths(1);
+        return WorkDays.PaceFraction(end.AddMonths(-1), end, today) * 100;
+    }
+
     /// <summary>When the monthly credit limit resets, for the menu row.</summary>
     public string? ResetsText => CreditsResetAt?.ToLocalTime().ToString("MMM d", Inv);
 }
