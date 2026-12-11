@@ -8,6 +8,13 @@ display. You can buy it with or without touch; touch isn't used.
 - **Left half ring:** Claude usage budget left, in orange. **Right half ring:** Codex budget
   left, in light blue. Each ring drains from the top down as the budget is spent, and goes
   dim when there's no reading.
+- **Pace arrow:** a white arrow inside the Claude ring shows where the ring would end if
+  you were spending exactly on your daily pace. This is the same `allowed` value that
+  colours the matrix LEDs green and orange: the monthly limit spread over the month's work
+  days, counted through today. If the lit ring reaches **above** the arrow, you've spent
+  less than your budget so far. If it ends **below** the arrow, you've spent too much and
+  should slow down. Unused budget carries over, and the arrow only moves down on work
+  days. Without `allowed` (tracking off, or an older tray app) there's no arrow.
 - **Centre:** Clawd (Claude Code's pixel crab) and the Codex cloud with its `>_` prompt face.
   Each one is animated by its own state:
 
@@ -47,6 +54,7 @@ backlight level.
 ```
 GET /state?value=<working|waiting|done>&rgb=<hex>
           [&spent=<usd>&limit=<usd>]        Claude usage credits (/usage)
+            [&allowed=<usd>]                budget through today (pace arrow)
           [&codex=<working|waiting|done>]   Codex state, from Codex hooks (below)
           [&cused=<0-100>]                  Codex usage, percent used
 ```

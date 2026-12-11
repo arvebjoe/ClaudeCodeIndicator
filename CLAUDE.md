@@ -139,5 +139,9 @@ without `spent`/`limit` (tracking off, or no reading yet) shows the mascot again
 and Dec 31; the budget resets on the 1st). LEDs that cover `allowed` are green and the rest
 are Claude orange. Leftover green carries over to the next day. When spending passes the pace,
 the fading LED is orange and it pulses. If `allowed` is missing, every LED is green.
+The round display shows the same pace as a white arrow inside the Claude ring, at
+`1 - allowed/limit` (`ui::drawPaceArrow` in `render.h`). Lit ring above the arrow means under
+budget, below means over. The arrow overlaps the stage's top-left corner, so both the ring
+layer and `drawStage` draw it.
 
 Initial state is Done/green. `PreToolUse` re-arms red after a permission prompt (yellow) is approved.

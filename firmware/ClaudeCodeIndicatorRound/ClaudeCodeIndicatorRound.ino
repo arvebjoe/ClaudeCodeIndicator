@@ -5,14 +5,17 @@
 //
 //   GET http://<esp-ip>/state?value=<working|waiting|done>&rgb=<hex>
 //         [&spent=<usd>&limit=<usd>]          Claude monthly usage credits
+//           [&allowed=<usd>]                  budget through today (daily pace)
 //         [&codex=<working|waiting|done>]     Codex state (from Codex hooks)
 //         [&cused=<0-100>]                    Codex usage, percent used
 //
 // Screen (see render.h for details):
 //   left half ring  = Claude budget left (orange), right half ring = Codex
 //   budget left (light blue); both drain from the top as budget is spent and
-//   go dim when unknown. In the middle, Clawd (Claude) and the Codex cloud,
-//   each animated by its own state:
+//   go dim when unknown. A white arrow inside the Claude ring marks the daily
+//   pace from `allowed`: lit ring above it = under budget, below = over.
+//   In the middle, Clawd (Claude) and the Codex cloud, each animated by its
+//   own state:
 //     done    → idle     Clawd blinks now and then; Codex floats, cursor blinks
 //     working → working  Clawd scuttles with legs walking; Codex "types"
 //     waiting → waiting  both hop with a "!" bubble — they need you
@@ -90,11 +93,12 @@ ui::Activity g_claude = ui::Activity::Idle;
 ui::Activity g_codex  = ui::Activity::Idle;
 ui::RGB      g_waitColor = ui::WAIT_DEFAULT;
 float g_spent = 0, g_limit = 0;      // limit <= 0 → unknown
+float g_allowed = -1;                // < 0 → not sent, no pace arrow
 float g_codexUsed = -1;              // < 0 → unknown
 
 // What's currently drawn, to redraw rings/labels only when they change.
 bool  g_ringsDirty = true;
-float g_drawnSpent = -2, g_drawnLimit = -2, g_drawnCodex = -2;
+float g_drawnSpent = -2, g_drawnLimit = -2, g_drawnAllowed = -2, g_drawnCodex = -2;
 char  g_status[24] = "";
 char  g_drawnStatus[24] = "-";
 uint32_t g_connectedAt = 0;
@@ -134,10 +138,11 @@ void handleState() {
   g_codex = server.hasArg("codex") ? parseActivity(server.arg("codex")) : ui::Activity::Idle;
   g_limit = server.hasArg("limit") ? server.arg("limit").toFloat() : 0;
   g_spent = server.hasArg("spent") ? server.arg("spent").toFloat() : 0;
+  g_allowed = server.hasArg("allowed") ? server.arg("allowed").toFloat() : -1;
   g_codexUsed = server.hasArg("cused") ? server.arg("cused").toFloat() : -1;
 
-  Serial.printf("[/state] value=%s codex=%s spent=%.2f limit=%.2f cused=%.1f\n",
-                value.c_str(), server.arg("codex").c_str(), g_spent, g_limit, g_codexUsed);
+  Serial.printf("[/state] value=%s codex=%s spent=%.2f limit=%.2f allowed=%.2f cused=%.1f\n",
+                value.c_str(), server.arg("codex").c_str(), g_spent, g_limit, g_allowed, g_codexUsed);
   server.send(200, "text/plain", "ok");
 }
 
@@ -146,7 +151,7 @@ void handleRoot() {
     "<html><body style='font-family:sans-serif'>"
     "<h2>Claude Code Indicator (round display)</h2>"
     "<p>Endpoint: <code>/state?value=&lt;working|waiting|done&gt;&amp;rgb=&lt;hex&gt;"
-    "[&amp;spent=&lt;usd&gt;&amp;limit=&lt;usd&gt;][&amp;codex=&lt;working|waiting|done&gt;]"
+    "[&amp;spent=&lt;usd&gt;&amp;limit=&lt;usd&gt;[&amp;allowed=&lt;usd&gt;]][&amp;codex=&lt;working|waiting|done&gt;]"
     "[&amp;cused=&lt;percent&gt;]</code></p>"
     "</body></html>";
   server.send(200, "text/html", html);
@@ -155,12 +160,14 @@ void handleRoot() {
 // Redraws rings, labels and status line if anything they show has changed.
 void drawStatic() {
   bool valuesChanged = g_spent != g_drawnSpent || g_limit != g_drawnLimit ||
-                       g_codexUsed != g_drawnCodex;
+                       g_allowed != g_drawnAllowed || g_codexUsed != g_drawnCodex;
   if (g_ringsDirty || valuesChanged) {
     // Rings blank the middle too, so labels and status follow.
-    ui::drawRings(sink, stripBuf, 16, ui::claudeLeft(g_spent, g_limit), ui::codexLeft(g_codexUsed));
+    ui::drawRings(sink, stripBuf, 16, ui::claudeLeft(g_spent, g_limit), ui::codexLeft(g_codexUsed),
+                  ui::paceLeft(g_limit, g_allowed));
     ui::drawLabels(sink, labelBuf, g_spent, g_limit, g_codexUsed);
-    g_drawnSpent = g_spent; g_drawnLimit = g_limit; g_drawnCodex = g_codexUsed;
+    g_drawnSpent = g_spent; g_drawnLimit = g_limit; g_drawnAllowed = g_allowed;
+    g_drawnCodex = g_codexUsed;
     g_ringsDirty = false;
     g_drawnStatus[0] = '-'; g_drawnStatus[1] = 0;   // force status redraw
   }
@@ -229,7 +236,7 @@ void loop() {
   if (now - lastFrame >= FRAME_MS) {
     lastFrame = now;
     ui::Canvas cv{ui::STAGE_X, ui::STAGE_Y, ui::STAGE_W, ui::STAGE_H, stageBuf};
-    ui::drawStage(cv, g_claude, g_codex, now, g_waitColor);
+    ui::drawStage(cv, g_claude, g_codex, now, g_waitColor, ui::paceLeft(g_limit, g_allowed));
     cv.push(sink);
   }
 }

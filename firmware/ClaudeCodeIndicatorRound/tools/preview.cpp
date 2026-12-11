@@ -53,13 +53,15 @@ int main(int argc, char** argv) {
   };
   for (const Case& k : cases) {
     FrameSink s;
-    // sample usage: $221 of $800 spent, Codex 36% used
-    ui::drawRings(s, strip, 20, ui::claudeLeft(221, 800), ui::codexLeft(36));
+    // sample usage: $221 of $800 spent with $420 allowed so far (under
+    // pace), Codex 36% used
+    const float pace = ui::paceLeft(800, 420);
+    ui::drawRings(s, strip, 20, ui::claudeLeft(221, 800), ui::codexLeft(36), pace);
     ui::drawLabels(s, scratch, 221, 800, 36);
     ui::drawStatus(s, scratch, "192.168.0.123");
     for (int i = 0; i < 40; i++) {
       ui::Canvas cv{ui::STAGE_X, ui::STAGE_Y, ui::STAGE_W, ui::STAGE_H, stage};
-      ui::drawStage(cv, k.claude, k.codex, 1000 + i * 50, ui::WAIT_DEFAULT);
+      ui::drawStage(cv, k.claude, k.codex, 1000 + i * 50, ui::WAIT_DEFAULT, pace);
       cv.push(s);
       char name[256];
       snprintf(name, sizeof name, "%s/frame_%s_%03d.ppm", dir.c_str(), k.name, i);

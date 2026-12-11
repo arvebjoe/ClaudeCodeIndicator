@@ -9,6 +9,8 @@
 //   - two half rings at the edge: left = Claude usage (orange), right = Codex
 //     usage (light blue). Each is a fuel gauge: the lit part is the budget
 //     left, filling from the bottom up; spent budget goes dim from the top.
+//   - a white arrow inside the Claude ring marks today's daily pace (see
+//     drawPaceArrow): lit ring above it = under budget, below = over.
 //   - the centre "stage" holds the two avatars: Clawd (Claude Code's pixel
 //     crab) on the left, the Codex cloud with its >_ face on the right.
 //   - under each avatar, the remaining budget as text ($ for Claude, % for
@@ -187,15 +189,93 @@ inline RGB ringPixel(int x, int y, float leftLeft, float rightLeft) {
   return mix(BG, c, cover);
 }
 
+// ------------------------------------------------------------ pace arrow --
+// Daily pace on the Claude ring, the same numbers the matrix shows as green
+// and orange LEDs. The tray app sends `allowed`: the monthly limit spread over
+// the month's work days, counted through today. Spending exactly on pace
+// would leave 1 - allowed/limit of the ring lit, and a white arrow inside the
+// left ring points at that spot. If the lit part reaches above the arrow, you
+// are under budget. If it ends below the arrow, you have spent too much.
+// Unused budget carries over: the arrow only moves down, one work day's share
+// at a time, and doesn't move on weekends and holidays.
+//
+// The arrow lies over the ring layer and the top-left corner of the stage,
+// so both draw it. It stays clear of the labels and the status line.
+
+constexpr float ARROW_TIP  = RING_INNER - 1.0f;    // radius of the tip
+constexpr float ARROW_LEN  = 10.0f;                // tip to base, radially
+constexpr float ARROW_HALF = 6.0f;                 // half the base width
+constexpr RGB   ARROW      = WHITE;
+
+// Ring fraction that would be lit on pace, or -1 when unknown (no arrow).
+inline float paceLeft(float limit, float allowed) {
+  return (limit > 0 && allowed >= 0) ? clamp01(1 - allowed / limit) : -1;
+}
+
+inline RGB from565(uint16_t c) {
+  uint8_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+  return RGB{ (uint8_t)((r << 3) | (r >> 2)), (uint8_t)((g << 2) | (g >> 4)),
+              (uint8_t)((b << 3) | (b >> 2)) };
+}
+
+// Draws the arrow for `pace` (from paceLeft) into whatever part of the
+// canvas it overlaps, anti-aliased with 4x4 samples per pixel.
+inline void drawPaceArrow(Canvas& cv, float pace) {
+  if (pace < 0) return;
+  // Same angle convention as ringPixel: 0° at 6 o'clock, 180° at 12.
+  const float span = 180.0f - 2 * RING_GAP_DEG;
+  float th = (RING_GAP_DEG + pace * span) * (3.14159265f / 180.0f);
+  float ux = -sinf(th), uy = cosf(th);               // outward, left half
+  float tx = -uy, ty = ux;                           // along the ring
+  const float c = SCREEN / 2.0f;
+  float bx = c + ux * (ARROW_TIP - ARROW_LEN), by = c + uy * (ARROW_TIP - ARROW_LEN);
+  const float px[3] = { c + ux * ARROW_TIP, bx + tx * ARROW_HALF, bx - tx * ARROW_HALF };
+  const float py[3] = { c + uy * ARROW_TIP, by + ty * ARROW_HALF, by - ty * ARROW_HALF };
+
+  // Bounding box, clipped to the canvas (canvas-local coordinates).
+  float minx = fminf(px[0], fminf(px[1], px[2])), maxx = fmaxf(px[0], fmaxf(px[1], px[2]));
+  float miny = fminf(py[0], fminf(py[1], py[2])), maxy = fmaxf(py[0], fmaxf(py[1], py[2]));
+  int xa = (int)floorf(minx) - cv.x0, xb = (int)ceilf(maxx) - cv.x0;
+  int ya = (int)floorf(miny) - cv.y0, yb = (int)ceilf(maxy) - cv.y0;
+  if (xa < 0) xa = 0;
+  if (ya < 0) ya = 0;
+  if (xb > cv.w) xb = cv.w;
+  if (yb > cv.h) yb = cv.h;
+
+  auto inside = [&](float x, float y) {
+    bool neg = false, pos = false;
+    for (int i = 0; i < 3; i++) {
+      int j = (i + 1) % 3;
+      float e = (px[j] - px[i]) * (y - py[i]) - (py[j] - py[i]) * (x - px[i]);
+      neg |= e < 0; pos |= e > 0;
+    }
+    return !(neg && pos);
+  };
+  for (int y = ya; y < yb; y++)
+    for (int x = xa; x < xb; x++) {
+      int n = 0;
+      for (int sy = 0; sy < 4; sy++)
+        for (int sx = 0; sx < 4; sx++)
+          n += inside(cv.x0 + x + (sx + 0.5f) / 4, cv.y0 + y + (sy + 0.5f) / 4);
+      if (!n) continue;
+      uint16_t& p = cv.buf[y * cv.w + x];
+      p = to565(mix(from565(p), ARROW, n / 16.0f));
+    }
+}
+
 // Redraws the whole screen's ring layer, in horizontal strips of `stripH`
 // rows using `strip` (SCREEN*stripH pixels). This also blanks everything
-// inside the rings, so redraw labels and the stage afterwards.
-inline void drawRings(Sink& s, uint16_t* strip, int stripH, float claudeLeft, float codexLeft) {
+// inside the rings, so redraw labels and the stage afterwards. `pace` is
+// paceLeft(), or -1 for no arrow.
+inline void drawRings(Sink& s, uint16_t* strip, int stripH, float claudeLeft, float codexLeft,
+                      float pace) {
   for (int y0 = 0; y0 < SCREEN; y0 += stripH) {
     int h = (y0 + stripH > SCREEN) ? SCREEN - y0 : stripH;
     for (int y = 0; y < h; y++)
       for (int x = 0; x < SCREEN; x++)
         strip[y * SCREEN + x] = to565(ringPixel(x, y0 + y, claudeLeft, codexLeft));
+    Canvas cv{0, y0, SCREEN, h, strip};
+    drawPaceArrow(cv, pace);
     s.blit(0, y0, strip, SCREEN, h);
   }
 }
@@ -396,11 +476,14 @@ inline void drawCodexSlot(Canvas& cv, Activity a, uint32_t t, RGB waitColor) {
   if (a == Activity::Waiting) drawBubble(cv, x + CODEX_W - 10, y, waitColor);
 }
 
-// One full stage frame (both avatars) into `cv` (STAGE_W x STAGE_H).
-inline void drawStage(Canvas& cv, Activity claude, Activity codex, uint32_t t, RGB waitColor) {
+// One full stage frame (both avatars) into `cv` (STAGE_W x STAGE_H). The
+// pace arrow can reach into the stage's top-left corner, so it's drawn here too.
+inline void drawStage(Canvas& cv, Activity claude, Activity codex, uint32_t t, RGB waitColor,
+                      float pace) {
   cv.fill(to565(BG));
   drawClaudeSlot(cv, claude, t, waitColor);
   drawCodexSlot(cv, codex, t, waitColor);
+  drawPaceArrow(cv, pace);
 }
 
 // ---------------------------------------------------------------- labels --
