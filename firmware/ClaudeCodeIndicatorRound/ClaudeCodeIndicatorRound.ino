@@ -2,16 +2,21 @@
 // (ESP32-C3) and Spotpear Ball (ESP32-S3)
 // ---------------------------------------------------------------------------
 // Pairs with the Windows tray app (ClaudeCodeIndicator), same HTTP API as the
-// matrix firmware plus two Codex fields:
+// matrix firmware plus Codex fields:
 //
 //   GET http://<esp-ip>/state?value=<working|waiting|done>&rgb=<hex>
 //         [&spent=<usd>&limit=<usd>]          Claude monthly usage credits
 //           [&allowed=<usd>]                  budget through today (daily pace)
 //         [&codex=<working|waiting|done>]     Codex state (from Codex hooks)
 //         [&cused=<0-100>]                    Codex usage, percent used
+//           [&cleft=<usd>]                    dollars left for a USD budget
 //           [&callowed=<0-100>]               Codex budget through today, percent
 //
-// Screen (see render.h for details):
+// Twin Rally ’68 (twin_rally.h): Claude left, Codex right. Red hands show
+// remaining budgets, black hands today's targets. Bulbs glow warm white while
+// working, red while waiting, and stay dark when idle.
+//
+// Original screen (set USE_TWIN_RALLY to 0; see render.h for details):
 //   left half ring  = Claude budget left (orange), right half ring = Codex
 //   budget left (light blue); both drain from the top as budget is spent and
 //   go dim when unknown. A white arrow inside each ring marks the daily pace
@@ -22,7 +27,7 @@
 //     done    → idle     Clawd blinks now and then; Codex floats, cursor blinks
 //     working → working  Clawd scuttles with legs walking; Codex "types"
 //     waiting → waiting  both hop with a "!" bubble — they need you
-//   Under them: dollars left for Claude, percent left for Codex.
+//   Under them: dollars left, or percent left for Codex without a USD budget.
 //
 // Boards (the pins are picked from the chip you build for, see BOARD below):
 //   - ESP32-2424S012 ("ESP32-C3 1.28 inch 240x240 round display", with or
@@ -58,6 +63,12 @@
 #include "wifi_setup.h"
 
 // ----------------------------------------------------------------- CONFIG ---
+// 1 = Twin Rally ’68 gauges, 0 = original animated avatars and budget rings.
+#define USE_TWIN_RALLY 1
+#if USE_TWIN_RALLY
+#include "twin_rally.h"
+#endif
+
 // Wi-Fi is set up from a phone through the board's setup portal (see
 // wifi_setup.h) and saved on the board. secrets.h is optional: if present
 // (gitignored, copy secrets.example.h), its network is used until one has
@@ -119,10 +130,15 @@ struct GfxSink : ui::Sink {
   }
 } sink;
 
-// Buffers: the animated stage (~33 KB), ring strips, and labels.
+// Rally caches both bulb images in Display and uses stripBuf for fade frames.
+#if USE_TWIN_RALLY
+static rally::Display gauges;
+static uint16_t stripBuf[ui::SCREEN * rally::STRIP_H];
+#else
 static uint16_t stageBuf[ui::STAGE_W * ui::STAGE_H];
 static uint16_t stripBuf[ui::SCREEN * 16];
 static uint16_t labelBuf[ui::STATUS_W * ui::LABEL_H];
+#endif
 
 // What the tray app last told us. Everything here is touched only from
 // loop() (the WebServer handler runs inside server.handleClient()).
@@ -132,14 +148,17 @@ ui::RGB      g_waitColor = ui::WAIT_DEFAULT;
 float g_spent = 0, g_limit = 0;      // limit <= 0 → unknown
 float g_allowed = -1;                // < 0 → not sent, no pace arrow
 float g_codexUsed = -1;              // < 0 → unknown
+float g_codexDollars = -1;           // < 0 → show percent instead
 float g_codexAllowed = -1;           // < 0 → not sent, no Codex pace arrow
 
+char  g_status[24] = "";
+#if !USE_TWIN_RALLY
 // What's currently drawn, to redraw rings/labels only when they change.
 bool  g_ringsDirty = true;
 float g_drawnSpent = -2, g_drawnLimit = -2, g_drawnAllowed = -2, g_drawnCodex = -2,
-      g_drawnCodexAllowed = -2;
-char  g_status[24] = "";
+      g_drawnCodexAllowed = -2, g_drawnCodexDollars = -2;
 char  g_drawnStatus[24] = "-";
+#endif
 
 ui::Activity parseActivity(const String& v) {
   if (v == "working") return ui::Activity::Working;
@@ -173,15 +192,16 @@ void handleState() {
 
   // Missing fields mean "unknown" (tracking off / no reading yet).
   g_codex = server.hasArg("codex") ? parseActivity(server.arg("codex")) : ui::Activity::Idle;
-  g_limit = server.hasArg("limit") ? server.arg("limit").toFloat() : 0;
-  g_spent = server.hasArg("spent") ? server.arg("spent").toFloat() : 0;
-  g_allowed = server.hasArg("allowed") ? server.arg("allowed").toFloat() : -1;
-  g_codexUsed = server.hasArg("cused") ? server.arg("cused").toFloat() : -1;
-  g_codexAllowed = server.hasArg("callowed") ? server.arg("callowed").toFloat() : -1;
+  g_limit = ui::parseBudget(server.arg("limit").c_str(), ui::MAX_DOLLARS);
+  g_spent = ui::parseBudget(server.arg("spent").c_str(), ui::MAX_DOLLARS);
+  g_allowed = ui::parseBudget(server.arg("allowed").c_str(), ui::MAX_DOLLARS);
+  g_codexUsed = ui::parseBudget(server.arg("cused").c_str(), 100);
+  g_codexDollars = ui::parseBudget(server.arg("cleft").c_str(), ui::MAX_DOLLARS);
+  g_codexAllowed = ui::parseBudget(server.arg("callowed").c_str(), 100);
 
-  Serial.printf("[/state] value=%s codex=%s spent=%.2f limit=%.2f allowed=%.2f cused=%.1f callowed=%.1f\n",
+  Serial.printf("[/state] value=%s codex=%s spent=%.2f limit=%.2f allowed=%.2f cused=%.1f cleft=%.2f callowed=%.1f\n",
                 value.c_str(), server.arg("codex").c_str(), g_spent, g_limit, g_allowed, g_codexUsed,
-                g_codexAllowed);
+                g_codexDollars, g_codexAllowed);
   server.send(200, "text/plain", "ok");
 }
 
@@ -193,23 +213,25 @@ void handleRoot() {
     "<p><a href='/wifi'>Change Wi-Fi network</a></p>"
     "<p>Endpoint: <code>/state?value=&lt;working|waiting|done&gt;&amp;rgb=&lt;hex&gt;"
     "[&amp;spent=&lt;usd&gt;&amp;limit=&lt;usd&gt;[&amp;allowed=&lt;usd&gt;]][&amp;codex=&lt;working|waiting|done&gt;]"
-    "[&amp;cused=&lt;percent&gt;[&amp;callowed=&lt;percent&gt;]]</code></p>"
+    "[&amp;cused=&lt;percent&gt;[&amp;cleft=&lt;usd&gt;][&amp;callowed=&lt;percent&gt;]]</code></p>"
     "</body></html>";
   server.send(200, "text/html", html);
 }
 
+#if !USE_TWIN_RALLY
 // Redraws rings, labels and status line if anything they show has changed.
 void drawStatic() {
   bool valuesChanged = g_spent != g_drawnSpent || g_limit != g_drawnLimit ||
                        g_allowed != g_drawnAllowed || g_codexUsed != g_drawnCodex ||
-                       g_codexAllowed != g_drawnCodexAllowed;
+                       g_codexAllowed != g_drawnCodexAllowed || g_codexDollars != g_drawnCodexDollars;
   if (g_ringsDirty || valuesChanged) {
     // Rings blank the middle too, so labels and status follow.
     ui::drawRings(sink, stripBuf, 16, ui::claudeLeft(g_spent, g_limit), ui::codexLeft(g_codexUsed),
                   ui::paceLeft(g_limit, g_allowed), ui::codexPaceLeft(g_codexUsed, g_codexAllowed));
-    ui::drawLabels(sink, labelBuf, g_spent, g_limit, g_codexUsed);
+    ui::drawLabels(sink, labelBuf, g_spent, g_limit, g_codexUsed, g_codexDollars);
     g_drawnSpent = g_spent; g_drawnLimit = g_limit; g_drawnAllowed = g_allowed;
     g_drawnCodex = g_codexUsed; g_drawnCodexAllowed = g_codexAllowed;
+    g_drawnCodexDollars = g_codexDollars;
     g_ringsDirty = false;
     g_drawnStatus[0] = '-'; g_drawnStatus[1] = 0;   // force status redraw
   }
@@ -218,6 +240,8 @@ void drawStatic() {
     strcpy(g_drawnStatus, g_status);
   }
 }
+
+#endif
 
 // Status line: Wi-Fi progress, the setup network while the portal is up, and
 // the IP for a while after connecting. The font only has capitals.
@@ -258,6 +282,11 @@ void loop() {
   server.handleClient();
   net::tick();
   updateStatus();
+#if USE_TWIN_RALLY
+  gauges.draw(sink, stripBuf, rally::claudeDial(g_spent, g_limit, g_allowed),
+              rally::codexDial(g_codexUsed, g_codexDollars, g_codexAllowed),
+              g_claude, g_codex, millis(), g_status);
+#else
   drawStatic();
 
   static uint32_t lastFrame = 0;
@@ -269,4 +298,5 @@ void loop() {
                   ui::codexPaceLeft(g_codexUsed, g_codexAllowed));
     cv.push(sink);
   }
+#endif
 }

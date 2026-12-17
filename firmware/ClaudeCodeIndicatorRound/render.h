@@ -13,8 +13,8 @@
 //     drawPaceArrow): lit ring above it = under budget, below = over.
 //   - the centre "stage" holds the two avatars: Clawd (Claude Code's pixel
 //     crab) on the left, the Codex cloud with its >_ face on the right.
-//   - under each avatar, the remaining budget as text ($ for Claude, % for
-//     Codex), and a status line at the bottom (WIFI…, the Wi-Fi setup
+//   - under each avatar, dollars left (or % for Codex without a USD cap),
+//     and a status line at the bottom (WIFI…, the Wi-Fi setup
 //     network while that's open, then the IP briefly).
 //
 // The rings and labels are redrawn only when their values change; the stage
@@ -23,6 +23,8 @@
 // ---------------------------------------------------------------------------
 #pragma once
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
@@ -524,39 +526,35 @@ inline void drawStage(Canvas& cv, Activity claude, Activity codex, uint32_t t, R
 
 // ---------------------------------------------------------------- labels --
 
-// Remaining Claude budget as "$779" (or "$1.2k"), "--" if unknown.
-inline void formatDollars(char* out, float spent, float limit) {
-  if (limit <= 0) { strcpy(out, "--"); return; }
-  float left = limit - spent;
-  if (left < 0) left = 0;
-  int v;
-  if (left >= 9999.5f) {
-    v = (int)(left / 1000 + 0.5f);
-    char* p = out; *p++ = '$';
-    char tmp[8]; int n = 0;
-    do { tmp[n++] = '0' + v % 10; v /= 10; } while (v);
-    while (n) *p++ = tmp[--n];
-    *p++ = 'k'; *p = 0;
+// Six characters fit the original label at 2x scale ("$9999k"). Reject bad
+// HTTP readings before they reach the dial geometry or integer conversion.
+constexpr float MAX_DOLLARS = 9999000.f;
+inline float parseBudget(const char* text, float maximum) {
+  char* end;
+  float value = strtof(text, &end);
+  return end != text && !*end && isfinite(value) && value >= 0 && value <= maximum ? value : -1;
+}
+
+template<size_t N>
+inline void formatDollars(char (&out)[N], float left) {
+  if (!isfinite(left) || left > MAX_DOLLARS) {
+    snprintf(out, N, "--");
     return;
   }
-  v = (int)(left + 0.5f);
-  char* p = out; *p++ = '$';
-  char tmp[8]; int n = 0;
-  do { tmp[n++] = '0' + v % 10; v /= 10; } while (v);
-  while (n) *p++ = tmp[--n];
-  *p = 0;
+  if (left < 0) left = 0;
+  bool thousands = left >= 9999.5f;
+  int amount = (int)((thousands ? left / 1000 : left) + 0.5f);
+  snprintf(out, N, "$%d%s", amount, thousands ? "k" : "");
 }
 
 // Remaining Codex budget as "92%", "--" if unknown (usedPct < 0).
-inline void formatPercent(char* out, float usedPct) {
-  if (usedPct < 0) { strcpy(out, "--"); return; }
-  int v = (int)(100 - usedPct + 0.5f);
-  if (v < 0) v = 0;
-  if (v > 100) v = 100;
-  char* p = out; char tmp[4]; int n = 0;
-  do { tmp[n++] = '0' + v % 10; v /= 10; } while (v);
-  while (n) *p++ = tmp[--n];
-  *p++ = '%'; *p = 0;
+template<size_t N>
+inline void formatPercent(char (&out)[N], float usedPct) {
+  if (!isfinite(usedPct) || usedPct < 0 || usedPct > 100) {
+    snprintf(out, N, "--");
+    return;
+  }
+  snprintf(out, N, "%d%%", (int)(100 - usedPct + 0.5f));
 }
 
 // Draws one centred label in a scratch canvas and pushes it.
@@ -569,14 +567,17 @@ inline void pushLabel(Sink& s, uint16_t* scratch, int cxScreen, int y, int w, in
 }
 
 // Both budget labels. scratch needs LABEL_W*LABEL_H pixels.
-inline void drawLabels(Sink& s, uint16_t* scratch, float spent, float limit, float codexUsedPct) {
+inline void drawLabels(Sink& s, uint16_t* scratch, float spent, float limit, float codexUsedPct,
+                       float codexDollars) {
   char buf[12];
-  formatDollars(buf, spent, limit);
+  if (limit > 0 && spent >= 0) formatDollars(buf, limit - spent);
+  else strcpy(buf, "--");
   pushLabel(s, scratch, STAGE_X + SLOT_W / 2, LABEL_Y, LABEL_W, LABEL_H, buf, 2,
-            limit > 0 ? CLAUDE : mix(BG, CLAUDE, 0.5f));
-  formatPercent(buf, codexUsedPct);
+            limit > 0 && spent >= 0 ? CLAUDE : mix(BG, CLAUDE, 0.5f));
+  if (codexDollars >= 0) formatDollars(buf, codexDollars);
+  else formatPercent(buf, codexUsedPct);
   pushLabel(s, scratch, STAGE_X + SLOT_W + SLOT_W / 2, LABEL_Y, LABEL_W, LABEL_H, buf, 2,
-            codexUsedPct >= 0 ? CODEX : mix(BG, CODEX, 0.5f));
+            codexDollars >= 0 || codexUsedPct >= 0 ? CODEX : mix(BG, CODEX, 0.5f));
 }
 
 // Small grey line near the bottom: "WIFI..." while connecting, the IP for a
@@ -587,7 +588,7 @@ inline void drawStatus(Sink& s, uint16_t* scratch, const char* text) {
 
 // Fraction of budget left for the rings, or -1 when unknown.
 inline float claudeLeft(float spent, float limit) {
-  return limit > 0 ? clamp01(1 - spent / limit) : -1;
+  return limit > 0 && limit <= MAX_DOLLARS && spent >= 0 ? clamp01(1 - spent / limit) : -1;
 }
 inline float codexLeft(float usedPct) {
   return usedPct >= 0 ? clamp01(1 - usedPct / 100) : -1;

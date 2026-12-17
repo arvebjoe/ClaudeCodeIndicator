@@ -62,15 +62,18 @@ Claude Code hooks  --HTTP POST-->  tray app (HttpListener on :8787)  --optional 
   An absent/offline ESP is silently ignored. The ESP is entirely optional. Firmware lives in
   `firmware/` — `ClaudeCodeIndicatorMatrix/` (ESP32-S3-Matrix 8x8, renders the Claude mascot),
   `ClaudeCodeIndicator/` (single-LED variant) and `ClaudeCodeIndicatorRound/` (1.28" round
-  GC9A01 via Arduino_GFX: Claude/Codex usage half rings and animated Clawd + Codex avatars).
+  GC9A01 via Arduino_GFX: Twin Rally ’68 gauges by default; `USE_TWIN_RALLY 0` selects
+  the original half rings and animated Clawd + Codex avatars).
   The round sketch runs on the ESP32-2424S012 (ESP32-C3) and the Spotpear Ball (ESP32-S3);
   it picks the pins with `#if defined(CONFIG_IDF_TARGET_ESP32S3)`, and the Ball's backlight
   is active low. Wi-Fi lives in `wifi_setup.h`: credentials are saved in NVS (`Preferences`,
   namespace `wifi`), and when the saved network can't be reached for 30 s (or none is
   saved) the board opens an open AP `Claude-XXXX` with a DNS-catch-all captive portal at
   192.168.4.1 (scan, pick, enter password; saved only once the join works). `secrets.h` is
-  optional and only seeds the first network. The round firmware's drawing lives in `render.h`, which is pure C++
-  so `tools/preview.cpp` can render frames on a PC; see its README.
+  optional and only seeds the first network. The round firmware's drawing lives in `render.h`
+  and `twin_rally.h` (red balance hands, black pace hands, activity lamps). Both are pure
+  C++ so `tools/preview.cpp` can render frames on a PC (`--rally` for the gauges).
+  Leave Arduino sketch compilation and upload to Arve; use the desktop preview for checks.
 - **Waiting chime.** Entering the Waiting (red) state plays `.sounds\pop.mp3` from next to the
   exe via `winmm`'s `mciSendString` — `SoundPlayer` is WAV-only and WPF's `MediaPlayer` is too
   heavy a dependency for one clip. The MCI device is opened once, replayed with `play … from 0`,
@@ -97,12 +100,14 @@ Claude Code hooks  --HTTP POST-->  tray app (HttpListener on :8787)  --optional 
   (newline-delimited JSON-RPC over stdio) in `%APPDATA%\ClaudeCodeIndicator\codex-probe`,
   does `initialize` → `initialized`, calls `account/rateLimits/read`, then kills the process
   tree. It reads the `codex` bucket (or legacy `rateLimits`): `individualLimit`
-  (workspace monthly credit limit, `used`/`limit` as strings), `credits.balance`, and the
+  (monthly spend limit, `used`/`limit` as strings, `unit` in USD or credits), `credits.balance`, and the
   `primary`/`secondary` windows (`usedPercent`, 300 min = 5h, 10080 = weekly). Needs a
   ChatGPT sign-in in Codex (`~/.codex/auth.json`). Finds `codex.exe` on PATH, else the npm
   shim `codex.cmd` via `cmd.exe`. Shown in the "Codex:" menu row and tooltip, and sent to
-  the ESP as `&cused=<percent used>` (`GaugeUsedPercent`: credit limit if any, else the
-  fuller of the 5h/weekly windows). With a credit limit it also sends
+  the ESP as `&cused=<percent used>` (`GaugeUsedPercent`: spend limit if any, else the
+  fuller of the 5h/weekly windows). Only `unit: "usd"` with a positive numeric limit and
+  known usage adds `&cleft=<usd>` for the round display's dollar label; otherwise the label
+  shows percent left. With a monthly limit and reset date the app also sends
   `&callowed=<percent>` (`AllowedPercent`), the daily pace over the Codex credit cycle:
   the month before `individualLimit.resetsAt` (which is not the 1st), via
   `WorkDays.PaceFraction`. The 5h/weekly windows get no pace.

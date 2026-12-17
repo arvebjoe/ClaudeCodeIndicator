@@ -29,8 +29,9 @@ internal sealed record CodexWindow(int UsedPercent, long? WindowMinutes, DateTim
 internal sealed record CodexUsageReading(
     CodexWindow? Primary,
     CodexWindow? Secondary,
-    decimal? CreditsUsed,       // workspace spend control: effective monthly credit limit
+    decimal? CreditsUsed,       // workspace spend control, in credits or USD
     decimal? CreditsLimit,
+    bool LimitIsUsd,
     DateTime? CreditsResetAt,
     string? CreditBalance,      // prepaid/flexible credits balance, raw text from the backend
     bool CreditsUnlimited,
@@ -45,7 +46,7 @@ internal sealed record CodexUsageReading(
         {
             var parts = new List<string>();
             if (CreditsUsed is { } u && CreditsLimit is { } l)
-                parts.Add(string.Format(Inv, "{0:#,0} / {1:#,0} credits", u, l));
+                parts.Add(string.Format(Inv, LimitIsUsd ? "${0:#,0.00} / ${1:#,0.##}" : "{0:#,0} / {1:#,0} credits", u, l));
             else if (CreditsUnlimited)
                 parts.Add("unlimited credits");
             else if (!string.IsNullOrWhiteSpace(CreditBalance))
@@ -56,8 +57,12 @@ internal sealed record CodexUsageReading(
         }
     }
 
+    // Only an explicit USD cap has a dollar balance. Rolling windows and credits don't.
+    public decimal? DollarsLeft => LimitIsUsd && CreditsUsed is { } used && CreditsLimit is { } limit && limit > 0
+        ? Math.Max(0m, limit - used) : null;
+
     /// <summary>
-    /// One "percent used" number for the ESP's Codex gauge: the workspace credit limit
+    /// One "percent used" number for the ESP's Codex gauge: the workspace spend limit
     /// when there is one, else the tighter of the 5h/weekly windows. Null = nothing to show.
     /// </summary>
     public double? GaugeUsedPercent
@@ -219,9 +224,11 @@ internal sealed class CodexUsageProbe
         if (snap is null) throw new CodexUsageException("no rate limits in response");
 
         decimal? used = null, limit = null;
+        bool limitIsUsd = false;
         DateTime? creditsReset = null;
         if (snap["individualLimit"] is JsonObject il)
         {
+            limitIsUsd = Str(il["unit"]) == "usd";
             used = Dec(il["used"]);
             limit = Dec(il["limit"]);
             creditsReset = Unix(il["resetsAt"]);
@@ -231,7 +238,7 @@ internal sealed class CodexUsageProbe
         return new CodexUsageReading(
             Window(snap["primary"]),
             Window(snap["secondary"]),
-            used, limit is > 0 ? limit : null, creditsReset,
+            used, limit is > 0 ? limit : null, limitIsUsd, creditsReset,
             Str(credits?["balance"]),
             credits?["unlimited"] is JsonValue un && un.TryGetValue(out bool b) && b,
             DateTime.Now);

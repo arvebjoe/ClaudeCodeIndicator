@@ -555,6 +555,8 @@ internal sealed class TrayContext : ApplicationContext
         if (_codexUsage?.GaugeUsedPercent is { } cused)
         {
             url += string.Format(System.Globalization.CultureInfo.InvariantCulture, "&cused={0:0.0}", cused);
+            if (_codexUsage.DollarsLeft is { } left)
+                url += string.Format(System.Globalization.CultureInfo.InvariantCulture, "&cleft={0:0.00}", left);
             // Daily pace for the Codex ring's arrow, only for a monthly credit limit.
             if (_codexUsage.AllowedPercent(DateOnly.FromDateTime(DateTime.Now)) is { } callowed)
                 url += string.Format(System.Globalization.CultureInfo.InvariantCulture, "&callowed={0:0.0}", callowed);

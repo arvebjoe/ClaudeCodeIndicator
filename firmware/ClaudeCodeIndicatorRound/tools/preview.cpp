@@ -3,16 +3,17 @@
 // without hardware.
 //
 //   g++ -O2 -std=c++17 -o preview preview.cpp
-//   ./preview <out-dir>
+//   ./preview <out-dir> [--rally]
 //
-// Writes <out-dir>/frame_<state>_<nnn>.ppm — 40 frames at 50 ms for each
-// state (idle, working, waiting). Turn them into GIFs/PNGs with any tool,
+// Writes <out-dir>/frame_<state>_<nnn>.ppm — 40 frames at 50 ms per state,
+// or one 55-frame cycle at 20 ms for --rally. Turn them into GIFs/PNGs,
 // e.g. ImageMagick:  magick -delay 5 frame_working_*.ppm working.gif
 #include <cstdio>
 #include <cstdint>
 #include <string>
 #include <vector>
 #include "../render.h"
+#include "../twin_rally.h"
 
 struct FrameSink : ui::Sink {
   std::vector<uint16_t> fb = std::vector<uint16_t>(ui::SCREEN * ui::SCREEN, 0);
@@ -41,6 +42,7 @@ struct FrameSink : ui::Sink {
 
 int main(int argc, char** argv) {
   std::string dir = argc > 1 ? argv[1] : ".";
+  bool twin = argc > 2 && std::string(argv[2]) == "--rally";
   static uint16_t strip[ui::SCREEN * 20];
   static uint16_t scratch[ui::STATUS_W * ui::LABEL_H];
   static uint16_t stage[ui::STAGE_W * ui::STAGE_H];
@@ -54,15 +56,26 @@ int main(int argc, char** argv) {
   for (const Case& k : cases) {
     FrameSink s;
     // sample usage: $221 of $800 spent with $420 allowed so far (under
-    // pace), Codex 36% used with 30% allowed so far (over pace)
+    // pace), Codex 36% used ($512 left) with 30% allowed so far (over pace)
     const float pace = ui::paceLeft(800, 420), cpace = ui::codexPaceLeft(36, 30);
-    ui::drawRings(s, strip, 20, ui::claudeLeft(221, 800), ui::codexLeft(36), pace, cpace);
-    ui::drawLabels(s, scratch, 221, 800, 36);
-    ui::drawStatus(s, scratch, "192.168.0.123");
-    for (int i = 0; i < 40; i++) {
-      ui::Canvas cv{ui::STAGE_X, ui::STAGE_Y, ui::STAGE_W, ui::STAGE_H, stage};
-      ui::drawStage(cv, k.claude, k.codex, 1000 + i * 50, ui::WAIT_DEFAULT, pace, cpace);
-      cv.push(s);
+    rally::Display gauges;
+    if (!twin) {
+      ui::drawRings(s, strip, 20, ui::claudeLeft(221, 800), ui::codexLeft(36), pace, cpace);
+      ui::drawLabels(s, scratch, 221, 800, 36, 512);
+      ui::drawStatus(s, scratch, "192.168.0.123");
+    }
+    for (int i = 0; i < (twin ? 55 : 40); i++) {
+      if (twin) {
+        // Same sample as layout 09: $579/$380 left/target and $296/$420.
+        auto other = k.claude == ui::Activity::Working ? ui::Activity::Waiting :
+                     k.claude == ui::Activity::Waiting ? ui::Activity::Working : ui::Activity::Idle;
+        gauges.draw(s, strip, rally::claudeDial(221, 800, 420), rally::codexDial(63, 296, 47.5f),
+                    k.claude, other, i * 20, "");
+      } else {
+        ui::Canvas cv{ui::STAGE_X, ui::STAGE_Y, ui::STAGE_W, ui::STAGE_H, stage};
+        ui::drawStage(cv, k.claude, k.codex, 1000 + i * 50, ui::WAIT_DEFAULT, pace, cpace);
+        cv.push(s);
+      }
       char name[256];
       snprintf(name, sizeof name, "%s/frame_%s_%03d.ppm", dir.c_str(), k.name, i);
       s.save(name);

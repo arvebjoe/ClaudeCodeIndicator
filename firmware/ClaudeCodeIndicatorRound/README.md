@@ -10,6 +10,30 @@ Firmware for 1.28" 240×240 round GC9A01 displays:
 The sketch picks the right pins from the board you build for (ESP32-C3 or ESP32-S3), so
 there's nothing to edit when switching between them.
 
+## Twin Rally ’68 (default)
+
+![Twin Rally: idle, Claude working and Codex waiting, then the reverse](twin-rally.gif)
+
+This is face 09 from `docs/display-styles-extended.html`. Claude is on the left,
+Codex on the right. Both gauges run from empty at the bottom to full at the top.
+The **red hand** shows the balance left; the **black hand** shows how much should
+be left on today's spending pace. Red above black means you're under budget.
+Missing readings or targets hide the corresponding hand. Each lamp is dark when
+idle, pulses warm white while working, and pulses red while waiting for you.
+The bulbs fade over 100 ms. Each step blends two cached images and sends the
+entire lamp area in one update, without repainting the gauges.
+
+Claude's scale follows `limit`. The tray sends Codex dollars remaining and percent
+used, not the original limit. `CODEX_SCALE` in `twin_rally.h` is $800 as in the
+design. Change that constant if your Codex cap changes. If `cleft` is missing or
+doesn't agree with the configured scale, the right dial uses percentages instead.
+The Wi-Fi setup message and temporary IP appear across the lower dial.
+
+## Original avatar face
+
+Set `#define USE_TWIN_RALLY 0` in `ClaudeCodeIndicatorRound.ino` before uploading
+to switch back to the animated rings. Set it to `1` for the gauges.
+
 ![preview: idle, working, waiting](preview.gif)
 
 - **Left half ring:** Claude usage budget left, in orange. **Right half ring:** Codex budget
@@ -34,8 +58,9 @@ there's nothing to edit when switching between them.
   | working | scuttles side to side, legs walking, eyes looking where it goes | bobs and "types" after the prompt |
   | waiting for you | hops with arms up, red `!` bubble | hops, prompt squints, red `!` bubble |
 
-- **Below the avatars:** dollars left for Claude and percent left for Codex. The bottom line
-  shows `WIFI...` while connecting, then the board's IP for one minute.
+- **Below the avatars:** dollars left for Claude and Codex, rounded to the nearest dollar.
+  Codex falls back to percent left if the tray app doesn't send a USD balance. The bottom
+  line shows `WIFI...` while connecting, then the board's IP for one minute.
 
 The avatars are pixel-art takes of the two tools. Clawd follows `claude_full.png` and the
 Claude Code welcome banner. The Codex CLI has no official mascot, so its avatar borrows the
@@ -72,43 +97,40 @@ GET /state?value=<working|waiting|done>&rgb=<hex>
             [&allowed=<usd>]                budget through today (pace arrow)
           [&codex=<working|waiting|done>]   Codex state, from Codex hooks (below)
           [&cused=<0-100>]                  Codex usage, percent used
+            [&cleft=<usd>]                  Codex dollars remaining
             [&callowed=<0-100>]             Codex budget through today (pace arrow)
 ```
 
-`cused` uses the workspace credit limit when there is one. Otherwise it uses whichever of
-the 5h and weekly windows is fuller. The matrix firmware ignores the Codex fields.
+`cused` uses the workspace spend limit when there is one. Otherwise it uses whichever of
+the 5h and weekly windows is fuller. The tray app sends `cleft` only when Codex reports
+a numeric budget in USD, never by converting credits or percentages. Update both the tray
+app and firmware for dollar labels. The matrix firmware ignores the Codex fields.
 
 ## Codex state (optional): Codex hooks
 
 The tray app installs Claude Code's hooks itself. Codex has to be told about the tray app by
-hand. Without these hooks, the Codex avatar stays idle, but its usage ring still works.
+hand. Without these hooks, the Codex lamp or avatar stays idle, but its gauge still works.
 
-The tray app listens on `/codex/working`, `/codex/waiting` and `/codex/done`. Add the
-following to `~/.codex/hooks.json`, or the equivalent `[hooks]` tables in `config.toml`:
+1. For local Codex on Windows, copy [codex-hooks.example.json](codex-hooks.example.json)
+   to `%USERPROFILE%\.codex\hooks.json`. If the file exists, merge the event arrays
+   instead of overwriting other hooks. Adjust the curl path if Windows is not on C:.
+2. Review and trust the six commands in **Settings → Hooks** (desktop) or `/hooks`
+   (CLI). Codex skips untrusted hooks. Start a new local chat after approval.
+3. Submit a prompt. The right bulb should pulse warm white until the turn ends or is
+   interrupted. Permission requests switch it to red; tool activity restores warm white.
 
-```json
-{
-  "hooks": {
-    "UserPromptSubmit":  [{ "hooks": [{ "type": "command", "command": "curl -s -m 2 -X POST http://localhost:8787/codex/working" }] }],
-    "PreToolUse":        [{ "hooks": [{ "type": "command", "command": "curl -s -m 2 -X POST http://localhost:8787/codex/working" }] }],
-    "PostToolUse":       [{ "hooks": [{ "type": "command", "command": "curl -s -m 2 -X POST http://localhost:8787/codex/working" }] }],
-    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "curl -s -m 2 -X POST http://localhost:8787/codex/waiting" }] }],
-    "Stop":              [{ "hooks": [{ "type": "command", "command": "curl -s -m 2 -X POST http://localhost:8787/codex/done" }] }]
-  }
-}
-```
-
-Then open `/hooks` in Codex and trust the hooks, because Codex skips hooks it doesn't trust.
-`curl` ships with Windows 10 and later.
-
-These hooks are untested. Codex hooks became stable in v0.124, but some third-party guides
-say they are disabled on Windows. Check the current
-[Codex hooks docs](https://developers.openai.com/codex/hooks) if nothing happens.
+Each hook sends a fixed one-byte POST to the tray app on loopback. `-d 1` makes curl
+set the content length; `-X POST` alone can fail with HTTP 411 on Windows. No prompt
+or tool input is sent. The tray app forwards the state to the display. See the
+[Codex hooks docs](https://developers.openai.com/codex/hooks) for hook trust and scope.
 
 ## Previewing without hardware
 
-`tools/preview.cpp` compiles the same `render.h` on a PC and writes PPM frames for each state:
+`tools/preview.cpp` uses the firmware's drawing headers on a PC. Create the output
+directory first. Omit `--rally` for the original avatar face.
 
 ```
-g++ -O2 -std=c++17 -o preview tools/preview.cpp && ./preview out/
+g++ -O2 -std=c++17 -o preview tools/preview.cpp && ./preview out/ --rally
+g++ -O2 -std=c++17 -o budget_test tools/budget_test.cpp && ./budget_test
+g++ -O2 -std=c++17 -o lamp_test tools/lamp_test.cpp && ./lamp_test
 ```

@@ -1,0 +1,11 @@
+{
+  "description": "ClaudeCodeIndicator: send only Codex activity to the local Windows tray app.",
+  "hooks": {
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 2, "command": "C:/Windows/System32/curl.exe -q --noproxy 127.0.0.1 -s -m 1 -o NUL -d 1 http://127.0.0.1:8787/codex/working"}]}],
+    "PreToolUse": [{"hooks": [{"type": "command", "timeout": 2, "command": "C:/Windows/System32/curl.exe -q --noproxy 127.0.0.1 -s -m 1 -o NUL -d 1 http://127.0.0.1:8787/codex/working"}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "timeout": 2, "command": "C:/Windows/System32/curl.exe -q --noproxy 127.0.0.1 -s -m 1 -o NUL -d 1 http://127.0.0.1:8787/codex/working"}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "timeout": 2, "command": "C:/Windows/System32/curl.exe -q --noproxy 127.0.0.1 -s -m 1 -o NUL -d 1 http://127.0.0.1:8787/codex/waiting"}]}],
+    "Stop": [{"hooks": [{"type": "command", "timeout": 2, "command": "C:/Windows/System32/curl.exe -q --noproxy 127.0.0.1 -s -m 1 -o NUL -d 1 http://127.0.0.1:8787/codex/done"}]}],
+    "Interrupt": [{"hooks": [{"type": "command", "timeout": 2, "command": "C:/Windows/System32/curl.exe -q --noproxy 127.0.0.1 -s -m 1 -o NUL -d 1 http://127.0.0.1:8787/codex/done"}]}]
+  }
+}

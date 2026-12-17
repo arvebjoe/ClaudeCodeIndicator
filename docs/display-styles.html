@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Round display · Four instrument faces</title>
+<style>
+* { box-sizing:border-box }
+:root { --ink:#232723; --line:#c8c8bc; --paper:#f4f3ec; --size:240px; --mono:Consolas,'Courier New',monospace }
+body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.45 'Segoe UI',sans-serif }
+body.large { --size:360px }
+main { width:min(calc(100% - 7vw),calc(4 * var(--size) + 296px)); margin:0 auto; padding:4vh 0 42px }
+header,nav,.legend,.bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+header,.bar { justify-content:space-between }
+header { padding:0 0 22px; border-bottom:1px solid var(--ink) }
+h1,h2,p,figure { margin:0 }
+h1 { font:normal clamp(34px,4vw,56px)/1.2 Georgia,serif; letter-spacing:-.05em }
+small,figcaption b,h2 { font:bold 12px var(--mono); letter-spacing:.09em; text-transform:uppercase }
+small,figcaption b { color:#66695d }
+button,select { color:inherit; border:1px solid #afb2a5; font:600 14px 'Segoe UI',sans-serif; border-radius:4px; background:transparent; min-height:40px; padding:0 14px; cursor:pointer }
+button:hover,select:hover { background:#e2e4d9 }
+button:focus-visible,select:focus-visible,input:focus-visible { outline:3px solid #286296; outline-offset:3px }
+button[aria-pressed=true] { color:white; background:var(--ink) }
+.faces { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--size) + 36px)),1fr)); gap:36px 16px; padding:40px 0 29px }
+figure { display:grid; justify-items:center; align-content:start; min-width:0 }
+canvas { display:block; width:min(var(--size),calc(100% - 28px)); aspect-ratio:1; border-radius:50%; background:#141518; box-shadow:0 0 0 3px #101112,0 0 0 5px #444745,0 0 0 6px #191a19,0 10px 12px #24251536,0 18px 26px -12px #302c2340 }
+figcaption { width:min(100%,calc(var(--size) + 8px)); margin-top:26px }
+figcaption strong { display:block; font-size:19px; letter-spacing:-.03em }
+figcaption b { margin-right:8px; vertical-align:2px }
+p { font-size:14px; color:#51554b; max-width:42em; margin-top:5px }
+section { border-top:1px solid var(--ink); padding-top:14px }
+.bar button { min-height:32px; border:0; text-decoration:underline; text-underline-offset:4px }
+.bar h2 { display:inline; margin-right:13px }
+.bar span { font-size:14px; color:#55584d }
+.channel { display:grid; grid-template-columns:110px 1fr 1fr 140px; gap:4vw; align-items:center; padding:15px 0; border-top:1px solid var(--line) }
+.channel:first-child { margin-top:10px }
+.channel strong:before { content:''; display:inline-block; height:11px; width:11px; border-radius:50%; background:var(--accent); margin-right:10px }
+label { font-size:14px; font-weight:500; display:block }
+output { float:right; font: bold 15px var(--mono); margin-top:2px }
+input { display:block; margin:4px 0 0; width:100%; accent-color:var(--accent); cursor:pointer }
+.legend { border-top:1px solid var(--line); padding-top:15px; font-size:14px; color:#4a4e46 }
+.legend b { font-size:18px }
+@media (max-width:1790px) { .large .faces { grid-template-columns:repeat(2,minmax(0,1fr)) } .large main { max-width:940px } }
+@media (max-width:1260px) { .faces { grid-template-columns:repeat(2,minmax(0,1fr)) } main { max-width:850px } }
+@media (max-width:760px) { .channel { grid-template-columns:1fr 1fr; gap:14px 20px } .channel select { grid-column:2; grid-row:1 } button,select { min-height:44px } input { min-height:24px } }
+@media (max-width:590px) { .faces,.large .faces { grid-template-columns:1fr } main { width:90% } .bar { flex-wrap:nowrap } figcaption { margin-top:21px } h1 { margin-bottom:8px } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><small>ESP32 &nbsp; / &nbsp; GC9A01 &nbsp; · &nbsp; 240 × 240</small><h1>Four instrument faces</h1></div>
+  <nav aria-label="View"><button id="pause" aria-pressed="false">Pause motion</button><button id="zoom" aria-pressed="false">Enlarge 1.5×</button></nav>
+</header>
+<div class="faces">
+  <figure><canvas width="240" height="240" aria-label="Rally fuel gauge"></canvas><figcaption><strong><b>01</b>Rally ’68</strong><p>Two needles share one fuel gauge. Match each needle to its pace tab on the rim.</p></figcaption></figure>
+  <figure><canvas width="240" height="240" aria-label="Stereo tape deck"></canvas><figcaption><strong><b>02</b>Studio deck</strong><p>Each working channel turns its reel. The level bars hold steady at the actual balance.</p></figcaption></figure>
+  <figure><canvas width="240" height="240" aria-label="Day and night harbors"></canvas><figcaption><strong><b>03</b>Twin tides</strong><p>Each boat floats on its remaining budget. Below the white mark means spending is ahead of pace.</p></figcaption></figure>
+  <figure><canvas width="240" height="240" aria-label="Mechanical departures board"></canvas><figcaption><strong><b>04</b>Departures</strong><p>Split-flap counters put dollars first. The signed difference shows how much you’re above or below target.</p></figcaption></figure>
+</div>
+<section aria-label="Example readings">
+  <div class="bar"><div><h2>Try sample data</h2><span>$800 per budget · not connected to your device</span></div><button id="reset">Reset</button></div>
+  <form id="controls"></form>
+  <div class="legend"><b>▲</b> Today’s target is the balance you’d have left if you spent exactly on pace. A higher balance means you’re under budget.</div>
+</section>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const channels = [
+  {id:'a', name:'Claude', color:'#ff8757', ink:'#b94019', left:579, pace:380, state:'Working'},
+  {id:'b', name:'Codex', color:'#7dcfff', ink:'#146697', left:296, pace:420, state:'Waiting'}
+];
+const limit=800;
+for (const {id,name,ink,left,pace,state} of channels) {
+  const row=document.createElement('div');
+  row.className='channel'; row.style.setProperty('--accent',ink);
+  function slider(key,label,n) {
+    const k=id+key;
+    return `<label for="${k}">${label}<output id="${k}Out" for="${k}"></output>
+      <input id="${k}" aria-label="${name} ${label}" type="range" min="0" max="${limit}" value="${n}"></label>`;
+  }
+  row.innerHTML=`<strong>${name}</strong>${slider('Left','Dollars left',left)}${slider('Pace','Today’s target',pace)}
+    <select id="${id}State" aria-label="${name} activity">${['Idle','Working','Waiting'].map(s=>`<option ${state===s?'selected':''}>${s}</option>`).join('')}</select>`;
+  el('controls').append(row);
+}
+function read(){
+  return channels.map(ch=>{
+    const {id}=ch, left=+el(id+'Left').value, pace=+el(id+'Pace').value, state=el(id+'State').value;
+    el(id+'LeftOut').value='$'+left; el(id+'PaceOut').value='$'+pace;
+    return {...ch,left,pace,state,balance:'$'+left,f:left/limit,target:pace/limit,run:state==='Working',wait:state==='Waiting'};
+  });
+}
+// All geometry is in panel pixels. Fractions and markers represent *remaining* budget.
+const TAU=Math.PI*2, mono='Consolas, monospace', sans='Arial, sans-serif', narrow='"Arial Narrow", Arial, sans-serif';
+const alarm='#ff493d', cream='#fff3cd';
+let g;
+function gradient(x,y,X,Y,...colors){
+  const grad=g.createLinearGradient(x,y,X,Y);
+  colors.forEach((c,i)=>grad.addColorStop(i/(colors.length-1),c)); return grad;
+}
+function rect(x,y,w,h,c,r=0){
+  g.fillStyle=c;
+  if(!r) g.fillRect(x,y,w,h);
+  else { g.beginPath(); g.roundRect(x,y,w,h,r); g.fill(); }
+}
+function dot(x,y,r,c){g.fillStyle=c; g.beginPath(); g.arc(x,y,r,0,TAU); g.fill()}
+function arc(x,y,r,a,b,c,w){g.beginPath();g.arc(x,y,r,a,b);g.strokeStyle=c;g.lineWidth=w;g.stroke()}
+function line(x,y,X,Y,c,w=1){g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.strokeStyle=c;g.lineWidth=w;g.stroke()}
+function poly(c,...p){g.beginPath();g.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)g.lineTo(p[i],p[i+1]);g.closePath();g.fillStyle=c;g.fill()}
+function text(s,x,y,size,c,font=sans,weight=700,align='center'){
+  g.fillStyle=c; g.font=`${weight} ${size}px ${font}`; g.textAlign=align; g.textBaseline='middle'; g.fillText(s,x,y);
+}
+function halo(x,y,r,c){const grad=g.createRadialGradient(x,y,0,x,y,r);grad.addColorStop(0,c);grad.addColorStop(1,c.slice(0,7)+'00');dot(x,y,r,grad)}
+function screw(x,y,a){
+  dot(x,y,4.2,'#121414');dot(x,y,3.3,gradient(x,y-3,x,y+3,'#e1ddc6','#767872','#353735'));
+  g.save();g.translate(x,y);g.rotate(a);line(-2.8,0,2.8,0,'#262522',1.3);g.restore();
+}
+function status(ch,x,y,t,ink='#eff0dc',sz=10){
+  const color=ch.wait?alarm:ch.run?ch.color:'#83c8a4';
+  const pulse=ch.wait ? .8+.2*Math.cos(5*t) : ch.run ? .8+.2*Math.sin(3*t) : .6;
+  g.save();g.globalAlpha=pulse;halo(x-25,y,9,color+'9a');dot(x-25,y,3.6,color);g.restore();
+  if(ch.wait) text('!',x-25,y+.3,7,'#210300',sans,900);
+  text(ch.state.toUpperCase(),x+5,y+.5,sz,ch.wait?'#ff7564':ink,narrow);
+}
+
+// 01 · Enamel dial. Different hand lengths keep both colors visible at equal readings.
+function rally(data,t){
+  const black='#242823', dial='#f2e5bf', angle=f=>Math.PI*(1.055+.89*f);
+  dot(120,120,120,gradient(0,0,0,240,'#fcf5d9','#656358','#d6d1bc','#302e27'));
+  dot(120,120,116,'#1b201d');dot(120,120,113,gradient(0,8,0,139,'#b3a582','#f7eccb','#f4e3b7'));
+  g.save();g.translate(120,120);
+  arc(0,0,91,angle(0),angle(1),black,1.2);
+  arc(0,0,89,angle(0),angle(.125),'#c53c24',5);
+  for(let i=0;i<=40;i++){
+    g.save();g.rotate(angle(i/40));const major=i%10===0,mid=i%5===0;
+    line(91,0,major?76:mid?81:86,0,i<=5?'#b83220':black,major?3.5:mid?2:1.2);g.restore();
+  }
+  for(const [i,s] of ['E','¼','½','¾','F'].entries()){
+    const a=angle(i/4);text(s,66*Math.cos(a),i%4?66*Math.sin(a)-1:1,i%4?16:18,i?black:'#b92f1e');
+  }
+  // Paired target tabs live on separate tracks outside the tick marks.
+  for(const [i,d] of data.entries()){
+    g.save();g.rotate(angle(d.target));const r=i?102:93;
+    poly(black,r-1,0,r+8,-6,r+8,6);poly(d.ink,r+1,0,r+7,-4,r+7,4);g.restore();
+  }
+  // Fuel-pump stencil.
+  rect(-7,-47,11,15,black,1.5);rect(-5,-45,7,5,dial);rect(-9,-33,15,2,black);
+  line(4,-41,8,-41,black,1.8);line(8,-41,8,-34,black,1.8);line(8,-34,11,-34,black,1.8);
+  line(11,-34,11,-43,black,1.8);line(11,-43,7,-47,black,1.8);
+  for(const [i,d] of data.entries()){
+    const r=i?84:90,w=i?2.6:4.5;
+    g.save();g.rotate(angle(d.f));g.shadowColor='#221a1670';g.shadowBlur=2;g.shadowOffsetY=2;
+    poly('#231d19',-12,-w,12,-w,r,0,12,w,-12,w);g.shadowColor='transparent';
+    poly(i?'#167ab2':'#ed5022',-11,1-w,12,1-w,r-3,0,12,w-1,-11,w-1);
+    dot(r-3,0,2.4,black);dot(r-3,0,1.8,i?'#167ab2':'#ed5022');g.restore();
+  }
+  dot(0,0,11,black);dot(0,0,8,gradient(0,-8,0,8,'#faf6e5','#787768','#bab7a3'));dot(0,0,4.8,'#242622');g.restore();
+  rect(0,136,240,104,gradient(0,136,0,224,'#151918','#30322e','#101312'));
+  rect(0,136,240,2,'#938c78');line(120,145,120,201,'#777562',1);
+  for(const [i,d] of data.entries()){
+    const x=i?163:77;
+    text(d.name.toUpperCase(),x,151,12,d.color,narrow);
+    rect(x-34,160,68,27,'#828070',3);rect(x-33,161,66,25,'#060908',2);
+    for(let n=1;n<4;n++)line(x-32+16*n,162,x-32+16*n,185,'#464640');
+    [...d.balance.padStart(4,' ')].forEach((s,j)=>text(s,x-24+j*16,174,21,cream,mono));
+    status(d,x,197,t);
+  }
+  arc(120,120,114,0,TAU,'#171a18',4);arc(120,120,116,0,TAU,'#949184',1);
+  screw(25,149,-.55);screw(215,149,.4);
+  for(let n=-2;n<=2;n++)rect(118+n*6,211,3,6-Math.abs(n),'#aba995');
+}
+
+// 02 · Two independent tape transports above a smoked-glass LED level display.
+function deck(data,t){
+  rect(0,0,240,240,gradient(0,0,28,239,'#626565','#252828','#62635e','#282929','#111312'));
+  for(let y=0;y<240;y+=2)line(0,y,240,y,'#ffffff0d');
+  rect(0,95,240,107,'#979891',6);rect(0,94,240,106,'#080c0f',6);
+  rect(9,99,222,96,gradient(0,99,0,195,'#171d20','#030a0c','#0c1618'),5);
+  text('S T E R E O',120,16,9,'#f1efd9',sans);
+  for (const [i,d] of data.entries()){
+    const x=i?163:77,y=59;
+    line(x-30,y,x-13,91,'#151211',3);line(x+30,y,x+13,91,'#151211',3);
+    line(x-13,91,x+13,91,'#151211',2);
+    dot(x,y+2,34,'#0c0e0e');dot(x,y,33,gradient(x-25,y-24,x+26,y+24,'#feffed','#a5aba6','#575b5c','#d5d7cf'));
+    dot(x,y,30,'#1a1b1c');dot(x,y,28,'#39302b');
+    for(let r=14;r<=28;r+=2) arc(x,y,r,0,TAU,'#1e1817',.75);
+    g.save();g.translate(x,y);g.rotate((i?-1:1)*(.36+(d.run?t*2.7:0)));
+    for(let n=0;n<3;n++){
+      g.rotate(TAU/3);arc(0,0,19,0,1.03,'#a4aaa8',20);
+      arc(0,0,28,0,1.03,'#e7eae0',1.2);arc(0,0,20,.07,.95,'#797e7a',1);
+    }
+    dot(0,0,13,'#c5c6b8');dot(0,0,9,'#13181b');
+    for(let n=0;n<3;n++){g.rotate(TAU/3);rect(-1.6,-8,3.2,5,'#c6c5b7')}
+    dot(0,0,3,d.wait?alarm:d.color);g.restore();
+  }
+  screw(26,79,.75);screw(214,79,-.4);
+  for(let i=0;i<4;i++)rect(114,45+i*6,12,2,'#171918',1);
+  for(const [i,d] of data.entries()){
+    const y=114+i*45, x=31, pitch=7.15;
+    text(d.name.toUpperCase(),x,y,12,d.color,narrow,700,'left');
+    status(d,118,y,t,'#cde3df',10);
+    g.save();g.shadowBlur=5;g.shadowColor='#37edda65';
+    text(d.balance,209,y,20,'#bcffeb',mono,700,'right');g.restore();
+    for(let j=0;j<25;j++){
+      const color=j>=22?'#ff6050':j>=18?'#fbd463':'#53f5c2';
+      const val=Math.min(1,Math.max(0,d.f*25-j));
+      rect(x+j*pitch,y+12,pitch-1.6,9,color+'26');
+      if(val>0){g.save();g.shadowBlur=5;g.shadowColor=color+'70';rect(x+j*pitch,y+12,(pitch-1.6)*val,9,color);g.restore()}
+    }
+    const m=x+d.target*(25*pitch-1.6);poly('#fff9ec',m,y+21,m-4,y+27,m+4,y+27);
+  }
+  for(let j=-4;j<=4;j++){rect(118+j*9,210,4,9,'#161b1b',1);rect(118+j*9,210,4,2,'#989b8d',1)}
+}
+
+// 03 · Each half has its own tide, tied to the same vertical scale and a fixed pier.
+function tides(data,t){
+  const level=f=>155-88*f;
+  for(const [i,d] of data.entries()){
+    const x=i*120,cx=i?163:77, y=level(d.f),m=level(d.target),u=d.run?t*2:0;
+    g.save();g.beginPath();g.rect(x,0,120,240);g.clip();
+    rect(x,0,120,240,i?gradient(0,0,0,160,'#10142e','#253774','#719cc2'):
+      gradient(0,0,0,150,'#642f57','#f77752','#ffbf64','#ffdf9a'));
+    if(i){
+      for(let j=1;j<29;j++){
+        const sx=126+(j*53)%102, sy=10+(j*29)%80;
+        dot(sx,sy,j%4 ? .7 : 1.1,'#eaf6ff');
+      }
+      dot(163,42,15,'#feffdb');dot(169,36,14,'#1c2856');
+      for(const [sx,sy] of [[137,35],[187,55],[199,69]]){line(sx-3,sy,sx+3,sy,'#efffff');line(sx,sy-3,sx,sy+3,'#efffff')}
+    }else{
+      halo(77,44,40,'#ffb647aa');dot(77,44,17,'#fff2a1');
+      for(let j=0;j<3;j++){const bx=36+j*10,by=70-j*6;poly('#73374a',bx-5,by,bx,by+2,bx+5,by,bx,by+4)}
+      for(let j=0;j<3;j++)rect(49,45+j*5,50,1+j*.35,'#f59250');
+    }
+    // Layered headlands behind the waterline.
+    for(let j=0;j<3;j++){
+      const by=86+j*22, col=(i?['#374c83','#283962','#132a47']:['#d46649','#a24644','#662e40'])[j];
+      poly(col,x,by+9,x+17,by-8,x+37,by+3,x+53,by-3,x+75,by+18,x+98,by+4,x+120,by+12,x+120,185,x,185);
+    }
+    const wave=xx=>y+1.6*Math.sin((xx-cx)/8+u);
+    g.beginPath();g.moveTo(x,240);for(let xx=x;xx<=x+120;xx+=2)g.lineTo(xx,wave(xx));g.lineTo(x+120,240);g.closePath();
+    g.fillStyle=i?gradient(0,y,0,183,'#439ace','#133f67','#06192f'):gradient(0,y,0,183,'#f88b43','#b34139','#3c1729');g.fill();
+    for(let j=0;j<21;j++){
+      const yy=y+4+j*4;if(yy>165)break;
+      const xx=cx+Math.sin(j*12.7+u)*12, ww=3+(j*11)%16;
+      rect(xx-ww/2,yy,ww,1.3,i?'#b4eaff9c':'#ffe094bc');rect(x+(j*37)%109,yy+1,9,1,'#ffffff45');
+    }
+    // The pennant is the attention light; only a working boat rocks and makes a wake.
+    g.save();g.translate(cx,wave(cx));g.rotate(.05*Math.cos(u));
+    poly('#121e2c',-18,-4,18,-4,11,3,-11,3);rect(-18,-5,36,2,cream);
+    line(0,-32,0,-5,'#111722',2);poly(cream,-2,-29,-2,-8,-16,-8);poly('#fee0b6',2,-24,14,-8,2,-8);
+    if(d.wait){halo(3,-34,17,'#ff3326c0');dot(3,-34,8,alarm);text('!',3,-33,13,'#fff')}
+    else poly(d.run?'#ff4829':'#fff',0,-32,12,-28,0,-25);
+    g.restore();
+    const a=i?123:117,dx=i?1:-1;
+    line(a,67,a,155,'#e4f4ff99',1.5);
+    for(let j=0;j<=8;j++)line(a,level(j/8),a+dx*(j%2?3:6),level(j/8),'#ffffffbf');
+    poly('#112337',a+dx,m,a+dx*13,m-7,a+dx*13,m+7);poly('white',a+dx*2,m,a+dx*12,m-5,a+dx*12,m+5);
+    rect(x,164,120,76,i?'#08152a':'#2e1421');
+    text(d.name.toUpperCase(),cx,174,11,d.color,narrow);text(d.balance,cx,192,22,'#fff9e4',sans);
+    status(d,i?155:85,210,t,'#fff6dc',9.5);g.restore();
+  }
+  line(120,10,120,230,'#070d1d99',2);
+}
+
+// 04 · Mechanical split flaps with a direct daily surplus/deficit readout.
+function departures(data,t){
+  const gold='#ffd24e';
+  rect(0,0,240,240,'#101112');
+  rect(0,0,240,36,gold);rect(0,205,240,35,gold);
+  g.save();g.translate(120,22);g.rotate(-.43);
+  poly('#171919',-13,-1,-10,-6,-8,-6,-7,-2,-2,-2,-6,-11,-3,-11,4,-2,11,-2,14,0,11,2,4,2,-3,11,-6,11,-2,2,-7,2,-8,6,-10,6);g.restore();
+  for(const k of [-1,1])line(120+k*21,23,120+k*46,23,'#2a291b',1.4);
+  for(const [i,d] of data.entries()){
+    const y=52+i*84;
+    text(d.name.toUpperCase(),78,y,13,d.color,narrow,800);
+    const state=d.wait?'! WAIT':d.run?'RUN':'IDLE';
+    rect(136,y-9,53,17,d.wait?(Math.cos(t*5)>0?'#d33526':'#a72419'):d.run?gold:'#313436',2);
+    text(state,162,y,12,d.run?'#141510':'#fff',mono);
+    if(d.run)for(let k=0;k<3;k++)rect(139,y-5+k*3,3,2,Math.floor(t*5)%3===k?'#d85c1b':'#342f1e');
+    const value=d.balance.padStart(4,' ');
+    for(let n=0;n<4;n++){
+      const x=52+n*35;
+      rect(x,y+12,32,41,'#030404',3);rect(x,y+12,32,19,gradient(x,y+12,x,y+31,'#454648','#28292a'),2);
+      rect(x,y+32,32,20,gradient(x,y+32,x,y+52,'#202223','#383a3c'),2);
+      text(value[n],x+16,y+33,34,n?'#ffffed':gold,narrow,800);
+      rect(x,y+31,32,1.5,'#070707');rect(x,y+29,2.5,5,'#15171a');rect(x+29.5,y+29,2.5,5,'#15171a');
+    }
+    const diff=d.left-d.pace;
+    const delta=diff===0?'ON PACE':(diff>0?'+':'−')+'$'+Math.abs(diff);
+    const x=49,w=79,by=y+62;
+    rect(x,by-2,w,5,'#47484a');rect(x,by-2,w*d.f,5,d.color);
+    const p=x+d.target*w;poly('#fff',p,by,p-4,by-6,p+4,by-6);
+    text(delta,163,by+1,12,diff<0?'#ff8071':'#a7f1b6',mono);
+  }
+  line(8,122,232,122,'#494945',1);
+  for(const x of [22,218]) screw(x,122,-.8);
+  for(let j=-8;j<=8;j++)rect(118+j*6,212,1+((j+9)*7)%4,9,'#28281c');
+}
+const faces=[rally,deck,tides,departures];
+const contexts=Array.from(document.querySelectorAll('canvas'),canvas=>canvas.getContext('2d'));
+let data,paused=matchMedia('(prefers-reduced-motion: reduce)').matches,time=0,last=0;
+function draw(){
+  contexts.forEach((ctx,i)=>{
+    g=ctx;g.clearRect(0,0,240,240);g.save();g.beginPath();g.arc(120,120,120,0,TAU);g.clip();
+    faces[i](data,time);g.restore();
+  });
+}
+function update(){
+  data=read();
+  for(const ctx of contexts)ctx.canvas.textContent=data.map(d=>`${d.name}: ${d.balance} left, target $${d.pace}, ${d.state}`).join('; ');
+  draw();
+}
+function tick(now){
+  if(!paused && !document.hidden && now-last>=50){time+=Math.min(.1,(now-last)/1000);last=now;draw()}
+  requestAnimationFrame(tick);
+}
+function updatePause(){el('pause').textContent=paused?'Resume motion':'Pause motion';el('pause').setAttribute('aria-pressed',paused)}
+el('controls').addEventListener('input',update);
+el('reset').onclick=()=>{el('controls').reset();time=0;update()};
+el('pause').onclick=()=>{paused=!paused;updatePause()};
+el('zoom').onclick=()=>{
+  const large=document.body.classList.toggle('large');
+  el('zoom').textContent=large?'Native 1×':'Enlarge 1.5×';el('zoom').setAttribute('aria-pressed',large);
+};
+updatePause();update();requestAnimationFrame(tick);
+</script>
+</body>
+</html>
