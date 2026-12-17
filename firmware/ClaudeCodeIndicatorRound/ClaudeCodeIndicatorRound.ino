@@ -1,4 +1,5 @@
-// ClaudeCodeIndicatorRound — ESP32-2424S012 (ESP32-C3 + 1.28" round GC9A01)
+// ClaudeCodeIndicatorRound — 1.28" round GC9A01 displays: ESP32-2424S012
+// (ESP32-C3) and Spotpear Ball (ESP32-S3)
 // ---------------------------------------------------------------------------
 // Pairs with the Windows tray app (ClaudeCodeIndicator), same HTTP API as the
 // matrix firmware plus two Codex fields:
@@ -23,40 +24,74 @@
 //     waiting → waiting  both hop with a "!" bubble — they need you
 //   Under them: dollars left for Claude, percent left for Codex.
 //
-// Board: ESP32-2424S012 ("ESP32-C3 1.28 inch 240x240 round display", with or
-// without CST816 touch — touch is not used). Pins below are the commonly
-// reported ones for this board; check them against your board if the screen
-// stays dark.
+// Boards (the pins are picked from the chip you build for, see BOARD below):
+//   - ESP32-2424S012 ("ESP32-C3 1.28 inch 240x240 round display", with or
+//     without CST816 touch — touch is not used).
+//   - Spotpear Ball (ESP32-S3 N16R8, the round XiaoZhi AI chat ball). Mic,
+//     speaker, touch and the RGB LED are not used.
+//   The pins are the commonly reported ones; check them against your board if
+//   the screen stays dark.
 //
 // Arduino IDE setup:
 //   1. Boards Manager: "esp32" by Espressif (2.0.x or 3.x)
 //   2. Library Manager: install "GFX Library for Arduino" (Arduino_GFX, by
 //      moononournation)
-//   3. Tools > Board > esp32 > "ESP32C3 Dev Module"
+//   3. Tools > Board > esp32 > "ESP32C3 Dev Module" (ESP32-2424S012) or
+//      "ESP32S3 Dev Module" (Spotpear Ball; also Flash Size 16MB and
+//      PSRAM "OPI PSRAM")
 //   4. Tools > USB CDC On Boot: "Enabled"   (Serial monitor over USB-C)
-//   5. Tools > Flash Size: 4MB
-//   6. Copy secrets.example.h to secrets.h, fill in WiFi, flash. The IP shows
-//      at the bottom of the screen for a minute (and on Serial @115200);
-//      enter it in the tray app's "Set ESP32 address…".
+//   5. Tools > Flash Size: 4MB (ESP32-2424S012) or 16MB (Spotpear Ball)
+//   6. Flash. With no saved network the board opens a Wi-Fi network
+//      "Claude-XXXX" (shown on screen): join it from a phone, pick your
+//      network on the page that opens and type the password. It's saved on
+//      the board. The same happens when the saved network can't be reached
+//      for 30 s. (Optional: secrets.h with WIFI_SSID_VALUE/WIFI_PASS_VALUE
+//      seeds the first network; copy secrets.example.h.)
+//   7. The IP shows at the bottom of the screen for a minute (and on Serial
+//      @115200); enter it in the tray app's "Set ESP32 address…".
 // ---------------------------------------------------------------------------
 
 #include <WiFi.h>
 #include <WebServer.h>
-#include <ESPmDNS.h>
 #include <Arduino_GFX_Library.h>
 #include "render.h"
+#include "wifi_setup.h"
 
 // ----------------------------------------------------------------- CONFIG ---
-#include "secrets.h"   // copy secrets.example.h to secrets.h and fill it in (gitignored)
-const char* WIFI_SSID = WIFI_SSID_VALUE;
-const char* WIFI_PASS = WIFI_PASS_VALUE;
+// Wi-Fi is set up from a phone through the board's setup portal (see
+// wifi_setup.h) and saved on the board. secrets.h is optional: if present
+// (gitignored, copy secrets.example.h), its network is used until one has
+// been saved from the portal.
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+#ifndef WIFI_SSID_VALUE
+#define WIFI_SSID_VALUE ""
+#define WIFI_PASS_VALUE ""
+#endif
 
-// ESP32-2424S012 display wiring (GC9A01 over SPI, no reset line).
+// BOARD: display wiring (GC9A01 over SPI), picked from the target chip.
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+// Spotpear Ball. Pins from the community ESPHome config for Ball v2
+// (github.com/RealDeco/xiaozhi-esphome, devices/Spotpear Balls/Ball_v2.yaml);
+// v3 is assumed to match. The backlight is active low.
+#define PIN_SCLK  4
+#define PIN_MOSI  2
+#define PIN_DC    47
+#define PIN_CS    5
+#define PIN_RST   38
+#define PIN_BL    42
+#define BL_ACTIVE_LOW true
+#else
+// ESP32-2424S012 (ESP32-C3), no reset line.
 #define PIN_SCLK  6
 #define PIN_MOSI  7
 #define PIN_DC    2
 #define PIN_CS    10
+#define PIN_RST   GFX_NOT_DEFINED
 #define PIN_BL    3
+#define BL_ACTIVE_LOW false
+#endif
 
 // Backlight 0–255 (PWM). Full brightness is glaring on a desk; ~120 is calm.
 const uint8_t BRIGHTNESS = 120;
@@ -74,7 +109,7 @@ const char* MDNS_HOSTNAME = "claude-indicator";
 // ----------------------------------------------------------------------------
 
 Arduino_DataBus* bus = new Arduino_ESP32SPI(PIN_DC, PIN_CS, PIN_SCLK, PIN_MOSI, GFX_NOT_DEFINED);
-Arduino_GFX* gfx = new Arduino_GC9A01(bus, GFX_NOT_DEFINED /* RST */, ROTATION, true /* IPS */);
+Arduino_GFX* gfx = new Arduino_GC9A01(bus, PIN_RST, ROTATION, true /* IPS */);
 WebServer server(80);
 
 // Pushes render.h's off-screen rectangles to the panel.
@@ -105,8 +140,6 @@ float g_drawnSpent = -2, g_drawnLimit = -2, g_drawnAllowed = -2, g_drawnCodex = 
       g_drawnCodexAllowed = -2;
 char  g_status[24] = "";
 char  g_drawnStatus[24] = "-";
-uint32_t g_connectedAt = 0;
-bool  g_wasConnected = false;
 
 ui::Activity parseActivity(const String& v) {
   if (v == "working") return ui::Activity::Working;
@@ -153,9 +186,11 @@ void handleState() {
 }
 
 void handleRoot() {
+  if (net::inPortal()) { net::sendPage(); return; }   // setup portal
   String html =
     "<html><body style='font-family:sans-serif'>"
     "<h2>Claude Code Indicator (round display)</h2>"
+    "<p><a href='/wifi'>Change Wi-Fi network</a></p>"
     "<p>Endpoint: <code>/state?value=&lt;working|waiting|done&gt;&amp;rgb=&lt;hex&gt;"
     "[&amp;spent=&lt;usd&gt;&amp;limit=&lt;usd&gt;[&amp;allowed=&lt;usd&gt;]][&amp;codex=&lt;working|waiting|done&gt;]"
     "[&amp;cused=&lt;percent&gt;[&amp;callowed=&lt;percent&gt;]]</code></p>"
@@ -184,33 +219,21 @@ void drawStatic() {
   }
 }
 
-// Keeps WiFi up without blocking the animation, and sets the status line.
-void tickWiFi() {
-  static uint32_t lastAttempt = 0;
-  bool up = WiFi.status() == WL_CONNECTED;
-  if (up && !g_wasConnected) {
-    g_wasConnected = true;
-    g_connectedAt = millis();
-    Serial.print("WiFi connected. IP address: ");
-    Serial.println(WiFi.localIP());
-    Serial.println("Enter this IP in the tray app's \"Set ESP32 address…\".");
-    if (MDNS.begin(MDNS_HOSTNAME)) {
-      MDNS.addService("http", "tcp", 80);
-      Serial.printf("mDNS: http://%s.local/\n", MDNS_HOSTNAME);
-    }
-  } else if (!up) {
-    if (g_wasConnected) Serial.println("WiFi lost, reconnecting…");
-    g_wasConnected = false;
-    if (millis() - lastAttempt > 30000) {      // retry from scratch every 30 s
-      lastAttempt = millis();
-      WiFi.disconnect();
-      WiFi.begin(WIFI_SSID, WIFI_PASS);
-    }
-  }
-
-  if (!up)                                         strcpy(g_status, "WIFI...");
-  else if (millis() - g_connectedAt < SHOW_IP_MS)  strncpy(g_status, WiFi.localIP().toString().c_str(), sizeof g_status - 1);
-  else                                             g_status[0] = 0;
+// Status line: Wi-Fi progress, the setup network while the portal is up, and
+// the IP for a while after connecting. The font only has capitals.
+void updateStatus() {
+  uint32_t now = millis();
+  char buf[sizeof g_status] = "";
+  if (net::joinedFromPortal() || (net::online() && now - net::onlineSince() < SHOW_IP_MS))
+    strncpy(buf, WiFi.localIP().toString().c_str(), sizeof buf - 1);
+  else if (net::joining())
+    strcpy(buf, "JOINING...");
+  else if (net::inPortal())   // alternate: the network to join, and the page's address
+    snprintf(buf, sizeof buf, (now / 3000) % 2 ? "192.168.4.1" : "SETUP: %s", net::apName());
+  else if (!net::online())
+    strcpy(buf, "WIFI...");
+  for (char* c = buf; *c; c++) *c = toupper((unsigned char)*c);
+  strcpy(g_status, buf);
 }
 
 void setup() {
@@ -220,22 +243,21 @@ void setup() {
   if (!gfx->begin(80000000)) Serial.println("gfx->begin() failed");
   gfx->fillScreen(0x0000);
   pinMode(PIN_BL, OUTPUT);
-  analogWrite(PIN_BL, BRIGHTNESS);
-
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.printf("Connecting to WiFi \"%s\"\n", WIFI_SSID);
+  analogWrite(PIN_BL, BL_ACTIVE_LOW ? 255 - BRIGHTNESS : BRIGHTNESS);
 
   server.on("/", handleRoot);
   server.on("/state", handleState);
-  server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
+  server.onNotFound([]() {
+    if (!net::captiveRedirect()) server.send(404, "text/plain", "not found");
+  });
+  net::begin(server, MDNS_HOSTNAME, WIFI_SSID_VALUE, WIFI_PASS_VALUE);
   server.begin();
 }
 
 void loop() {
   server.handleClient();
-  tickWiFi();
+  net::tick();
+  updateStatus();
   drawStatic();
 
   static uint32_t lastFrame = 0;

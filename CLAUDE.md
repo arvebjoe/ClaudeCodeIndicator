@@ -61,9 +61,15 @@ Claude Code hooks  --HTTP POST-->  tray app (HttpListener on :8787)  --optional 
 - **ESP32 push is fire-and-forget**, 2 s timeout: `GET http://<esp>/state?value=<state>&rgb=<hex>`.
   An absent/offline ESP is silently ignored. The ESP is entirely optional. Firmware lives in
   `firmware/` — `ClaudeCodeIndicatorMatrix/` (ESP32-S3-Matrix 8x8, renders the Claude mascot),
-  `ClaudeCodeIndicator/` (single-LED variant) and `ClaudeCodeIndicatorRound/` (ESP32-2424S012,
-  ESP32-C3 + 1.28" round GC9A01 via Arduino_GFX: Claude/Codex usage half rings and animated
-  Clawd + Codex avatars). The round firmware's drawing lives in `render.h`, which is pure C++
+  `ClaudeCodeIndicator/` (single-LED variant) and `ClaudeCodeIndicatorRound/` (1.28" round
+  GC9A01 via Arduino_GFX: Claude/Codex usage half rings and animated Clawd + Codex avatars).
+  The round sketch runs on the ESP32-2424S012 (ESP32-C3) and the Spotpear Ball (ESP32-S3);
+  it picks the pins with `#if defined(CONFIG_IDF_TARGET_ESP32S3)`, and the Ball's backlight
+  is active low. Wi-Fi lives in `wifi_setup.h`: credentials are saved in NVS (`Preferences`,
+  namespace `wifi`), and when the saved network can't be reached for 30 s (or none is
+  saved) the board opens an open AP `Claude-XXXX` with a DNS-catch-all captive portal at
+  192.168.4.1 (scan, pick, enter password; saved only once the join works). `secrets.h` is
+  optional and only seeds the first network. The round firmware's drawing lives in `render.h`, which is pure C++
   so `tools/preview.cpp` can render frames on a PC; see its README.
 - **Waiting chime.** Entering the Waiting (red) state plays `.sounds\pop.mp3` from next to the
   exe via `winmm`'s `mciSendString` — `SoundPlayer` is WAV-only and WPF's `MediaPlayer` is too

@@ -1,7 +1,14 @@
 # ClaudeCodeIndicatorRound
 
-Firmware for the **ESP32-2424S012**: an ESP32-C3 board with a 1.28" 240×240 round GC9A01
-display. You can buy it with or without touch; touch isn't used.
+Firmware for 1.28" 240×240 round GC9A01 displays:
+
+- **ESP32-2424S012**: an ESP32-C3 board. You can buy it with or without touch; touch isn't
+  used.
+- **Spotpear Ball** (v2/v3): the round ESP32-S3 XiaoZhi AI chat ball. Its mic, speaker,
+  touch and LED aren't used. Flashing replaces the XiaoZhi firmware it ships with.
+
+The sketch picks the right pins from the board you build for (ESP32-C3 or ESP32-S3), so
+there's nothing to edit when switching between them.
 
 ![preview: idle, working, waiting](preview.gif)
 
@@ -41,11 +48,16 @@ Step-by-step guide with troubleshooting: [UPLOAD.md](UPLOAD.md). Short version:
 
 1. Boards Manager: install **esp32** by Espressif.
 2. Library Manager: install **GFX Library for Arduino** (Arduino_GFX, by moononournation).
-3. Set Board to **ESP32C3 Dev Module**, USB CDC On Boot to **Enabled**, and Flash Size to
-   **4MB**.
-4. Copy `secrets.example.h` to `secrets.h` and fill in your Wi-Fi details.
-5. Flash the board. Read the IP off the screen and enter it in the tray app under **Set ESP32
-   address…**.
+3. ESP32-2424S012: set Board to **ESP32C3 Dev Module**, USB CDC On Boot to **Enabled**, and
+   Flash Size to **4MB**. Spotpear Ball: **ESP32S3 Dev Module**, USB CDC On Boot
+   **Enabled**, Flash Size **16MB**, PSRAM **OPI PSRAM**.
+4. Flash the board.
+5. Set up Wi-Fi from your phone: join the board's own network **Claude-XXXX** (shown at the
+   bottom of the screen), pick your network on the page that opens and enter its password.
+   The board saves it and opens the setup network again whenever the saved one can't be
+   reached for 30 s. (Optional: a `secrets.h`, copied from `secrets.example.h`, seeds the
+   first network.)
+6. Read the IP off the screen and enter it in the tray app under **Set ESP32 address…**.
 
 The pins come from community posts for this board: SCLK 6, MOSI 7, DC 2, CS 10, backlight 3,
 no reset line. If the screen stays dark, check them against your board. Use `ROTATION` to
