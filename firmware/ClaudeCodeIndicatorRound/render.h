@@ -9,10 +9,13 @@
 //   - two half rings at the edge: left = Claude usage (orange), right = Codex
 //     usage (light blue). Each is a fuel gauge: the lit part is the budget
 //     left, filling from the bottom up; spent budget goes dim from the top.
+//   - a white arrow inside each ring marks today's daily pace (see
+//     drawPaceArrow): lit ring above it = under budget, below = over.
 //   - the centre "stage" holds the two avatars: Clawd (Claude Code's pixel
 //     crab) on the left, the Codex cloud with its >_ face on the right.
-//   - under each avatar, the remaining budget as text ($ for Claude, % for
-//     Codex), and a status line at the bottom (WIFI…, then the IP briefly).
+//   - under each avatar, dollars left (or % for Codex without a USD cap),
+//     and a status line at the bottom (WIFI…, the Wi-Fi setup
+//     network while that's open, then the IP briefly).
 //
 // The rings and labels are redrawn only when their values change; the stage
 // is redrawn every frame from an off-screen buffer, so animation never
@@ -20,6 +23,8 @@
 // ---------------------------------------------------------------------------
 #pragma once
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
@@ -120,9 +125,34 @@ static const Glyph FONT[] = {
   {'!', {0x04,0x04,0x04,0x04,0x04,0x00,0x04}},
   {'?', {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}},
   {'k', {0x10,0x10,0x12,0x14,0x18,0x14,0x12}},
-  {'W', {0x11,0x11,0x11,0x15,0x15,0x15,0x0A}},
-  {'I', {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}},
+  {':', {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}},
+  // Capitals, for the status line (Wi-Fi setup network, JOINING...).
+  {'A', {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}},
+  {'B', {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}},
+  {'C', {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}},
+  {'D', {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}},
+  {'E', {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}},
   {'F', {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}},
+  {'G', {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}},
+  {'H', {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}},
+  {'I', {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}},
+  {'J', {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}},
+  {'K', {0x11,0x12,0x14,0x18,0x14,0x12,0x11}},
+  {'L', {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}},
+  {'M', {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}},
+  {'N', {0x11,0x11,0x19,0x15,0x13,0x11,0x11}},
+  {'O', {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}},
+  {'P', {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}},
+  {'Q', {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}},
+  {'R', {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}},
+  {'S', {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}},
+  {'T', {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}},
+  {'U', {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}},
+  {'V', {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}},
+  {'W', {0x11,0x11,0x11,0x15,0x15,0x15,0x0A}},
+  {'X', {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}},
+  {'Y', {0x11,0x11,0x11,0x0A,0x04,0x04,0x04}},
+  {'Z', {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}},
   {' ', {0,0,0,0,0,0,0}},
 };
 
@@ -187,15 +217,102 @@ inline RGB ringPixel(int x, int y, float leftLeft, float rightLeft) {
   return mix(BG, c, cover);
 }
 
+// ------------------------------------------------------------ pace arrows --
+// Daily pace on each ring. For Claude it's the same number the matrix shows as
+// green and orange LEDs: the tray app sends `allowed`, the monthly limit spread
+// over the month's work days, counted through today. For Codex it sends
+// `callowed`, the same thing in percent of the credit limit, over Codex's own
+// credit cycle (which needn't start on the 1st). Spending exactly on pace would
+// leave 1 - allowed/limit of the ring lit, and a white arrow inside the ring
+// points at that spot. If the lit part reaches above the arrow, you are under
+// budget. If it ends below the arrow, you have spent too much. Unused budget
+// carries over: the arrow only moves down, one work day's share at a time, and
+// doesn't move on weekends and holidays.
+//
+// Each arrow lies over the ring layer and a top corner of the stage (left for
+// Claude, right for Codex), so both draw it. They stay clear of the labels and
+// the status line.
+
+constexpr float ARROW_TIP  = RING_INNER - 1.0f;    // radius of the tip
+constexpr float ARROW_LEN  = 10.0f;                // tip to base, radially
+constexpr float ARROW_HALF = 6.0f;                 // half the base width
+constexpr RGB   ARROW      = WHITE;
+
+// Ring fraction that would be lit on pace, or -1 when unknown (no arrow).
+inline float paceLeft(float limit, float allowed) {
+  return (limit > 0 && allowed >= 0) ? clamp01(1 - allowed / limit) : -1;
+}
+// The same for Codex, from percent used and percent allowed so far.
+inline float codexPaceLeft(float usedPct, float allowedPct) {
+  return (usedPct >= 0 && allowedPct >= 0) ? clamp01(1 - allowedPct / 100) : -1;
+}
+
+inline RGB from565(uint16_t c) {
+  uint8_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+  return RGB{ (uint8_t)((r << 3) | (r >> 2)), (uint8_t)((g << 2) | (g >> 4)),
+              (uint8_t)((b << 3) | (b >> 2)) };
+}
+
+// Draws the arrow for `pace` (from paceLeft/codexPaceLeft) on the left
+// (Claude) or right (Codex) ring, into whatever part of the canvas it
+// overlaps, anti-aliased with 4x4 samples per pixel.
+inline void drawPaceArrow(Canvas& cv, float pace, bool right) {
+  if (pace < 0) return;
+  // Same angle convention as ringPixel: 0° at 6 o'clock, 180° at 12.
+  const float span = 180.0f - 2 * RING_GAP_DEG;
+  float th = (RING_GAP_DEG + pace * span) * (3.14159265f / 180.0f);
+  float ux = right ? sinf(th) : -sinf(th), uy = cosf(th);   // outward
+  float tx = -uy, ty = ux;                           // along the ring
+  const float c = SCREEN / 2.0f;
+  float bx = c + ux * (ARROW_TIP - ARROW_LEN), by = c + uy * (ARROW_TIP - ARROW_LEN);
+  const float px[3] = { c + ux * ARROW_TIP, bx + tx * ARROW_HALF, bx - tx * ARROW_HALF };
+  const float py[3] = { c + uy * ARROW_TIP, by + ty * ARROW_HALF, by - ty * ARROW_HALF };
+
+  // Bounding box, clipped to the canvas (canvas-local coordinates).
+  float minx = fminf(px[0], fminf(px[1], px[2])), maxx = fmaxf(px[0], fmaxf(px[1], px[2]));
+  float miny = fminf(py[0], fminf(py[1], py[2])), maxy = fmaxf(py[0], fmaxf(py[1], py[2]));
+  int xa = (int)floorf(minx) - cv.x0, xb = (int)ceilf(maxx) - cv.x0;
+  int ya = (int)floorf(miny) - cv.y0, yb = (int)ceilf(maxy) - cv.y0;
+  if (xa < 0) xa = 0;
+  if (ya < 0) ya = 0;
+  if (xb > cv.w) xb = cv.w;
+  if (yb > cv.h) yb = cv.h;
+
+  auto inside = [&](float x, float y) {
+    bool neg = false, pos = false;
+    for (int i = 0; i < 3; i++) {
+      int j = (i + 1) % 3;
+      float e = (px[j] - px[i]) * (y - py[i]) - (py[j] - py[i]) * (x - px[i]);
+      neg |= e < 0; pos |= e > 0;
+    }
+    return !(neg && pos);
+  };
+  for (int y = ya; y < yb; y++)
+    for (int x = xa; x < xb; x++) {
+      int n = 0;
+      for (int sy = 0; sy < 4; sy++)
+        for (int sx = 0; sx < 4; sx++)
+          n += inside(cv.x0 + x + (sx + 0.5f) / 4, cv.y0 + y + (sy + 0.5f) / 4);
+      if (!n) continue;
+      uint16_t& p = cv.buf[y * cv.w + x];
+      p = to565(mix(from565(p), ARROW, n / 16.0f));
+    }
+}
+
 // Redraws the whole screen's ring layer, in horizontal strips of `stripH`
 // rows using `strip` (SCREEN*stripH pixels). This also blanks everything
-// inside the rings, so redraw labels and the stage afterwards.
-inline void drawRings(Sink& s, uint16_t* strip, int stripH, float claudeLeft, float codexLeft) {
+// inside the rings, so redraw labels and the stage afterwards. claudePace
+// and codexPace come from paceLeft/codexPaceLeft, -1 for no arrow.
+inline void drawRings(Sink& s, uint16_t* strip, int stripH, float claudeLeft, float codexLeft,
+                      float claudePace, float codexPace) {
   for (int y0 = 0; y0 < SCREEN; y0 += stripH) {
     int h = (y0 + stripH > SCREEN) ? SCREEN - y0 : stripH;
     for (int y = 0; y < h; y++)
       for (int x = 0; x < SCREEN; x++)
         strip[y * SCREEN + x] = to565(ringPixel(x, y0 + y, claudeLeft, codexLeft));
+    Canvas cv{0, y0, SCREEN, h, strip};
+    drawPaceArrow(cv, claudePace, false);
+    drawPaceArrow(cv, codexPace, true);
     s.blit(0, y0, strip, SCREEN, h);
   }
 }
@@ -396,48 +513,48 @@ inline void drawCodexSlot(Canvas& cv, Activity a, uint32_t t, RGB waitColor) {
   if (a == Activity::Waiting) drawBubble(cv, x + CODEX_W - 10, y, waitColor);
 }
 
-// One full stage frame (both avatars) into `cv` (STAGE_W x STAGE_H).
-inline void drawStage(Canvas& cv, Activity claude, Activity codex, uint32_t t, RGB waitColor) {
+// One full stage frame (both avatars) into `cv` (STAGE_W x STAGE_H). The
+// pace arrows can reach into the stage's top corners, so they're drawn here too.
+inline void drawStage(Canvas& cv, Activity claude, Activity codex, uint32_t t, RGB waitColor,
+                      float claudePace, float codexPace) {
   cv.fill(to565(BG));
   drawClaudeSlot(cv, claude, t, waitColor);
   drawCodexSlot(cv, codex, t, waitColor);
+  drawPaceArrow(cv, claudePace, false);
+  drawPaceArrow(cv, codexPace, true);
 }
 
 // ---------------------------------------------------------------- labels --
 
-// Remaining Claude budget as "$779" (or "$1.2k"), "--" if unknown.
-inline void formatDollars(char* out, float spent, float limit) {
-  if (limit <= 0) { strcpy(out, "--"); return; }
-  float left = limit - spent;
-  if (left < 0) left = 0;
-  int v;
-  if (left >= 9999.5f) {
-    v = (int)(left / 1000 + 0.5f);
-    char* p = out; *p++ = '$';
-    char tmp[8]; int n = 0;
-    do { tmp[n++] = '0' + v % 10; v /= 10; } while (v);
-    while (n) *p++ = tmp[--n];
-    *p++ = 'k'; *p = 0;
+// Six characters fit the original label at 2x scale ("$9999k"). Reject bad
+// HTTP readings before they reach the dial geometry or integer conversion.
+constexpr float MAX_DOLLARS = 9999000.f;
+inline float parseBudget(const char* text, float maximum) {
+  char* end;
+  float value = strtof(text, &end);
+  return end != text && !*end && isfinite(value) && value >= 0 && value <= maximum ? value : -1;
+}
+
+template<size_t N>
+inline void formatDollars(char (&out)[N], float left) {
+  if (!isfinite(left) || left > MAX_DOLLARS) {
+    snprintf(out, N, "--");
     return;
   }
-  v = (int)(left + 0.5f);
-  char* p = out; *p++ = '$';
-  char tmp[8]; int n = 0;
-  do { tmp[n++] = '0' + v % 10; v /= 10; } while (v);
-  while (n) *p++ = tmp[--n];
-  *p = 0;
+  if (left < 0) left = 0;
+  bool thousands = left >= 9999.5f;
+  int amount = (int)((thousands ? left / 1000 : left) + 0.5f);
+  snprintf(out, N, "$%d%s", amount, thousands ? "k" : "");
 }
 
 // Remaining Codex budget as "92%", "--" if unknown (usedPct < 0).
-inline void formatPercent(char* out, float usedPct) {
-  if (usedPct < 0) { strcpy(out, "--"); return; }
-  int v = (int)(100 - usedPct + 0.5f);
-  if (v < 0) v = 0;
-  if (v > 100) v = 100;
-  char* p = out; char tmp[4]; int n = 0;
-  do { tmp[n++] = '0' + v % 10; v /= 10; } while (v);
-  while (n) *p++ = tmp[--n];
-  *p++ = '%'; *p = 0;
+template<size_t N>
+inline void formatPercent(char (&out)[N], float usedPct) {
+  if (!isfinite(usedPct) || usedPct < 0 || usedPct > 100) {
+    snprintf(out, N, "--");
+    return;
+  }
+  snprintf(out, N, "%d%%", (int)(100 - usedPct + 0.5f));
 }
 
 // Draws one centred label in a scratch canvas and pushes it.
@@ -450,14 +567,17 @@ inline void pushLabel(Sink& s, uint16_t* scratch, int cxScreen, int y, int w, in
 }
 
 // Both budget labels. scratch needs LABEL_W*LABEL_H pixels.
-inline void drawLabels(Sink& s, uint16_t* scratch, float spent, float limit, float codexUsedPct) {
+inline void drawLabels(Sink& s, uint16_t* scratch, float spent, float limit, float codexUsedPct,
+                       float codexDollars) {
   char buf[12];
-  formatDollars(buf, spent, limit);
+  if (limit > 0 && spent >= 0) formatDollars(buf, limit - spent);
+  else strcpy(buf, "--");
   pushLabel(s, scratch, STAGE_X + SLOT_W / 2, LABEL_Y, LABEL_W, LABEL_H, buf, 2,
-            limit > 0 ? CLAUDE : mix(BG, CLAUDE, 0.5f));
-  formatPercent(buf, codexUsedPct);
+            limit > 0 && spent >= 0 ? CLAUDE : mix(BG, CLAUDE, 0.5f));
+  if (codexDollars >= 0) formatDollars(buf, codexDollars);
+  else formatPercent(buf, codexUsedPct);
   pushLabel(s, scratch, STAGE_X + SLOT_W + SLOT_W / 2, LABEL_Y, LABEL_W, LABEL_H, buf, 2,
-            codexUsedPct >= 0 ? CODEX : mix(BG, CODEX, 0.5f));
+            codexDollars >= 0 || codexUsedPct >= 0 ? CODEX : mix(BG, CODEX, 0.5f));
 }
 
 // Small grey line near the bottom: "WIFI..." while connecting, the IP for a
@@ -468,7 +588,7 @@ inline void drawStatus(Sink& s, uint16_t* scratch, const char* text) {
 
 // Fraction of budget left for the rings, or -1 when unknown.
 inline float claudeLeft(float spent, float limit) {
-  return limit > 0 ? clamp01(1 - spent / limit) : -1;
+  return limit > 0 && limit <= MAX_DOLLARS && spent >= 0 ? clamp01(1 - spent / limit) : -1;
 }
 inline float codexLeft(float usedPct) {
   return usedPct >= 0 ? clamp01(1 - usedPct / 100) : -1;

@@ -91,10 +91,19 @@ Claude Code hooks  --HTTP POST-->  tray app (HttpListener on :8787)  --optional 
 - **ESP32 push is fire-and-forget**, 2 s timeout: `GET http://<esp>/state?value=<state>&rgb=<hex>`.
   An absent/offline ESP is silently ignored. The ESP is entirely optional. Firmware lives in
   `firmware/` — `ClaudeCodeIndicatorMatrix/` (ESP32-S3-Matrix 8x8, renders the Claude mascot),
-  `ClaudeCodeIndicator/` (single-LED variant) and `ClaudeCodeIndicatorRound/` (ESP32-2424S012,
-  ESP32-C3 + 1.28" round GC9A01 via Arduino_GFX: Claude/Codex usage half rings and animated
-  Clawd + Codex avatars). The round firmware's drawing lives in `render.h`, which is pure C++
-  so `tools/preview.cpp` can render frames on a PC; see its README.
+  `ClaudeCodeIndicator/` (single-LED variant) and `ClaudeCodeIndicatorRound/` (1.28" round
+  GC9A01 via Arduino_GFX: Twin Rally ’68 gauges by default; `USE_TWIN_RALLY 0` selects
+  the original half rings and animated Clawd + Codex avatars).
+  The round sketch runs on the ESP32-2424S012 (ESP32-C3) and the Spotpear Ball (ESP32-S3);
+  it picks the pins with `#if defined(CONFIG_IDF_TARGET_ESP32S3)`, and the Ball's backlight
+  is active low. Wi-Fi lives in `wifi_setup.h`: credentials are saved in NVS (`Preferences`,
+  namespace `wifi`), and when the saved network can't be reached for 30 s (or none is
+  saved) the board opens an open AP `Claude-XXXX` with a DNS-catch-all captive portal at
+  192.168.4.1 (scan, pick, enter password; saved only once the join works). `secrets.h` is
+  optional and only seeds the first network. The round firmware's drawing lives in `render.h`
+  and `twin_rally.h` (red balance hands, black pace hands, activity lamps). Both are pure
+  C++ so `tools/preview.cpp` can render frames on a PC (`--rally` for the gauges).
+  Leave Arduino sketch compilation and upload to Arve; use the desktop preview for checks.
 - **Chimes.** Entering Waiting plays `.sounds\pop.mp3` and entering Done plays
   `.sounds\done.mp3`, from next to the exe. The core decides *when* (only on the *transition*,
   so a repeated `Notification` hook doesn't double-pop; never when `SoundMuted`) and calls
@@ -123,13 +132,19 @@ Claude Code hooks  --HTTP POST-->  tray app (HttpListener on :8787)  --optional 
   (newline-delimited JSON-RPC over stdio) in `%APPDATA%\ClaudeCodeIndicator\codex-probe`,
   does `initialize` → `initialized`, calls `account/rateLimits/read`, then kills the process
   tree. It reads the `codex` bucket (or legacy `rateLimits`): `individualLimit`
-  (workspace monthly credit limit, `used`/`limit` as strings), `credits.balance`, and the
+  (monthly spend limit, `used`/`limit` as strings, `unit` in USD or credits), `credits.balance`, and the
   `primary`/`secondary` windows (`usedPercent`, 300 min = 5h, 10080 = weekly). Needs a
   ChatGPT sign-in in Codex (`~/.codex/auth.json`). On Windows it finds `codex.exe` on PATH,
   else the npm shim `codex.cmd` via `cmd.exe`; elsewhere `codex` on PATH or in the usual
   install folders (`ExecutableSearch`). Shown in the "Codex:" menu row and tooltip, and sent to
-  the ESP as `&cused=<percent used>` (`GaugeUsedPercent`: credit limit if any, else the
-  fuller of the 5h/weekly windows).
+  the ESP as `&cused=<percent used>` (`GaugeUsedPercent`: spend limit if any, else the
+  fuller of the 5h/weekly windows). Only `unit: "usd"` with a positive numeric limit and
+  known usage adds `&cleft=<usd>` for the round display's dollar label; otherwise the label
+  shows percent left. With a monthly limit and reset date the app also sends
+  `&callowed=<percent>` (`AllowedPercent`), the daily pace over the Codex credit cycle:
+  the month before `individualLimit.resetsAt` (which is not the 1st), via
+  `WorkDays.PaceFraction`. The 5h/weekly windows get no pace. The URL is built in
+  `EspClient.BuildUrl`.
 - **Codex state.** `/codex/working|waiting|done` on the same listener set `CodexState`,
   which is only forwarded to the ESP (`&codex=<state>`); the tray icon stays Claude-only.
   The app does not install Codex hooks — they're set up by hand (see
@@ -184,5 +199,10 @@ without `spent`/`limit` (tracking off, or no reading yet) shows the mascot again
 and Dec 31; the budget resets on the 1st). LEDs that cover `allowed` are green and the rest
 are Claude orange. Leftover green carries over to the next day. When spending passes the pace,
 the fading LED is orange and it pulses. If `allowed` is missing, every LED is green.
+The round display shows the same pace as a white arrow inside the Claude ring, at
+`1 - allowed/limit`, and the Codex pace (`callowed`) as a mirrored arrow inside the Codex
+ring (`ui::drawPaceArrow` in `render.h`). Lit ring above an arrow means under budget, below
+means over. The arrows overlap the stage's top corners, so both the ring layer and
+`drawStage` draw them.
 
 Initial state is Done/green. `PreToolUse` re-arms red after a permission prompt (yellow) is approved.

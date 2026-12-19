@@ -28,7 +28,14 @@ public sealed class EspClient : IDisposable
         // Codex state and usage for the round display (the matrix ignores them).
         url += $"&codex={IndicatorStates.Describe(codexState).Label.ToLowerInvariant()}";
         if (codexUsage?.GaugeUsedPercent is { } cused)
+        {
             url += string.Format(CultureInfo.InvariantCulture, "&cused={0:0.0}", cused);
+            if (codexUsage.DollarsLeft is { } left)
+                url += string.Format(CultureInfo.InvariantCulture, "&cleft={0:0.00}", left);
+            // Daily pace for the Codex ring's arrow, only for a monthly credit limit.
+            if (codexUsage.AllowedPercent(today) is { } callowed)
+                url += string.Format(CultureInfo.InvariantCulture, "&callowed={0:0.0}", callowed);
+        }
         return url;
     }
 

@@ -12,15 +12,23 @@ public static class WorkDays
     // including today) / (work days in the month). The budget resets on the 1st.
     public static decimal AllowanceToDate(decimal limit, DateOnly today)
     {
+        var first = new DateOnly(today.Year, today.Month, 1);
+        return limit * (decimal)PaceFraction(first, first.AddMonths(1), today);
+    }
+
+    // Share of a budget cycle [start, end) that is allowed through the end of
+    // `today`: work days so far (including today) / work days in the cycle.
+    // Used for budgets that don't reset on the 1st, like Codex's credit limit.
+    public static double PaceFraction(DateOnly start, DateOnly end, DateOnly today)
+    {
         int total = 0, soFar = 0;
-        int days = DateTime.DaysInMonth(today.Year, today.Month);
-        for (int day = 1; day <= days; day++)
+        for (var d = start; d < end; d = d.AddDays(1))
         {
-            if (!IsWorkDay(new DateOnly(today.Year, today.Month, day))) continue;
+            if (!IsWorkDay(d)) continue;
             total++;
-            if (day <= today.Day) soFar++;
+            if (d <= today) soFar++;
         }
-        return total == 0 ? limit : limit * soFar / total;
+        return total == 0 ? 1 : (double)soFar / total;
     }
 
     public static bool IsWorkDay(DateOnly d) =>
